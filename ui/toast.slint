@@ -1,0 +1,106 @@
+import { Theme } from "style.slint";
+import { Icon } from "kit.slint";
+import { IconSet, Icon as LucideIcon } from "@lucide";
+
+// ── Toast card ──────────────────────────────────────────────────────────────
+//
+// Fills its window edge to edge. The window itself is frameless and always on
+// top, and DWM rounds its corners, so there is no margin or shadow to draw
+// here — the shell supplies both. Geometry follows the thumbnail toasts Glint
+// uses: 12 px padding, a 36 px tile, two lines of text, one accent colour per
+// kind.
+
+export component ToastCard inherits Rectangle {
+    in property <string> heading: "";
+    in property <string> body: "";
+    /// 0 — grade, 1 — message, 2 — anything else.
+    in property <int> kind: 0;
+
+    callback dismiss();
+    callback hover-changed(bool);
+
+    background: Theme.surface;
+    border-radius: Theme.radius-2xl;
+    border-width: 1px;
+    border-color: Theme.hairline-strong;
+
+    property <color> tone: root.kind == 0 ? Theme.accent : root.kind == 1 ? Theme.success : Theme.text-2;
+    property <LucideIcon> glyph: root.kind == 0
+        ? IconSet.GraduationCap
+        : root.kind == 1 ? IconSet.Mail : IconSet.Bell;
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-3;
+
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: Theme.radius-lg;
+            background: root.tone.with-alpha(0.16);
+            y: (parent.height - self.height) / 2;
+
+            Icon {
+                icon: root.glyph;
+                size: 17px;
+                tint: root.tone;
+                weight: 1.9;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            Text {
+                text: root.heading;
+                font-size: Theme.text-body;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.body;
+                font-size: Theme.text-small;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+
+        // The card dismisses on any click; the glyph is only the hint that it
+        // can be got rid of early, so it stays quiet until hover.
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: close.has-hover ? Theme.hover : transparent;
+            y: (parent.height - self.height) / 2;
+
+            Icon {
+                icon: IconSet.X;
+                size: 12px;
+                tint: close.has-hover ? Theme.text-2 : Theme.text-4;
+                weight: 2;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+    }
+
+    close := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.dismiss(); }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        // Hovering must stop the countdown: a toast that disappears while it is
+        // being read is worse than no toast at all.
+        changed has-hover => { root.hover-changed(self.has-hover); }
+        clicked => { root.dismiss(); }
+    }
+}

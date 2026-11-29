@@ -6,12 +6,19 @@ fn make_auth(expires_at: i64) -> AuthState {
     AuthState {
         access_token: "test_token".into(),
         expires_at,
+        refresh_token: "refresh_tok".into(),
         portal_access_token: "portal_tok".into(),
         portal_refresh_token: "portal_ref".into(),
         portal_expires_at: chrono::Utc::now().timestamp() + 86400,
+        user_id: 1234567,
         synergia_login: "1234567u".into(),
         portal_email: "test@example.com".into(),
         portal_password: "secret".into(),
+        synergia_username: None,
+        synergia_password: None,
+        messages_session_id: None,
+        messages_session_expiry: None,
+        synergia_cookie: None,
     }
 }
 

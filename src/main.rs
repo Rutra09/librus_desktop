@@ -11,13 +11,15 @@ use std::collections::{HashMap, HashSet};
 use librus_front::app_state::AppState;
 use librus_front::api::client::LibrusClient;
 use librus_front::api::auth::AuthState;
-use librus_front::api::models::Lesson; // Import Lesson
+use librus_front::api::models::{Grade, Lesson, Message};
 use librus_front::session;
+use librus_front::store;
 use librus_front::updater;
 use librus_front::perf;
 
 slint::include_modules!();
 
+mod toast;
 mod tray;
 
 fn session_to_auth(s: session::Session) -> AuthState {
@@ -274,8 +276,122 @@ fn parse_grade_value(val: &str) -> Option<f32> {
     }
 }
 
+// ── Notifications ───────────────────────────────────────────────────────────
+//
+// The card itself is drawn by `toast.rs`; all it needs is a heading and one
+// line. Deciding *what* is new lives here because this is where the fetches
+// already are, and `store` is what remembers the previous answer.
+
+/// Polish counted nouns take three forms, and the rule keys off the last two
+/// digits: 1 ocena, 2–4 oceny, 5+ ocen — but 12–14 take the third form again.
+fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
+    let last = n % 10;
+    let tens = n % 100;
+    if n == 1 {
+        one.to_string()
+    } else if (2..=4).contains(&last) && !(12..=14).contains(&tens) {
+        format!("{n} {few}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+fn announce_new_grades(grades: &[Grade], subjects: &HashMap<i64, String>) {
+    let ids: Vec<i64> = grades.iter().filter_map(|g| g.id).collect();
+
+    // `None` is "no baseline yet": the first fetch of a session records what
+    // exists and says nothing. Announcing forty grades on first start is the
+    // fastest way to make someone turn notifications off.
+    let Some(fresh) = store::take_new(store::Bucket::Grades, &ids) else {
+        return;
+    };
+    if fresh.is_empty() {
+        return;
+    }
+
+    let mut items: Vec<String> = Vec::new();
+    for id in &fresh {
+        let Some(grade) = grades.iter().find(|g| g.id == Some(*id)) else {
+            continue;
+        };
+        let subject = grade
+            .subject
+            .as_ref()
+            .and_then(|s| s.id)
+            .and_then(|sid| subjects.get(&sid).cloned())
+            .unwrap_or_else(|| "Ocena".to_string());
+        let value = grade.grade.clone().unwrap_or_default();
+        items.push(format!("{subject} {value}"));
+    }
+    if items.is_empty() {
+        return;
+    }
+
+    let count = items.len();
+    let heading = plural(count, "Nowa ocena", "nowe oceny", "nowych ocen");
+    items.truncate(3);
+    let mut body = items.join("  ·  ");
+    if count > 3 {
+        body.push_str(&format!("  ·  i {} więcej", count - 3));
+    }
+
+    let _ = slint::invoke_from_event_loop(move || {
+        toast::show(toast::Kind::Grade, &heading, &body);
+    });
+}
+
+fn announce_new_messages(messages: &[Message]) {
+    let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
+    let Some(fresh) = store::take_new(store::Bucket::Messages, &ids) else {
+        return;
+    };
+
+    // A message that is already marked read was opened somewhere else; the
+    // inbox returns the last 60 regardless, so only the unread ones are news.
+    let unread: Vec<&Message> = messages
+        .iter()
+        .filter(|m| fresh.contains(&m.id) && m.read_date.is_none())
+        .collect();
+    if unread.is_empty() {
+        return;
+    }
+
+    let heading = plural(
+        unread.len(),
+        "Nowa wiadomość",
+        "nowe wiadomości",
+        "nowych wiadomości",
+    );
+    let body = if unread.len() == 1 {
+        format!("{} — {}", unread[0].sender_name, unread[0].subject)
+    } else {
+        format!("Najnowsza: {}", unread[0].subject)
+    };
+
+    let _ = slint::invoke_from_event_loop(move || {
+        toast::show(toast::Kind::Message, &heading, &body);
+    });
+}
+
+/// The cheap check used while the window is hidden. Two requests, not a full
+/// refresh: the point of a background check is to be told something changed,
+/// not to rebuild the whole UI nobody is looking at.
+async fn check_for_news(client: LibrusClient, state: AppState) {
+    if let Ok(grades) = client.fetch_grades().await {
+        let subjects = state.subjects.lock().await.clone();
+        announce_new_grades(&grades, &subjects);
+    }
+    if let Ok(messages) = client.fetch_inbox_rest(30).await {
+        announce_new_messages(&messages);
+    }
+}
+
 async fn fetch_grades_data(client: LibrusClient, window_weak: slint::Weak<MainWindow>, state: AppState) {
     if let Ok(grades_res) = client.fetch_grades().await {
+        {
+            let subjects = state.subjects.lock().await.clone();
+            announce_new_grades(&grades_res, &subjects);
+        }
         {
             let mut g_lock = state.grades.lock().await;
             *g_lock = grades_res;
@@ -283,6 +399,11 @@ async fn fetch_grades_data(client: LibrusClient, window_weak: slint::Weak<MainWi
         update_grades_ui(window_weak, state).await;
     }
 }
+
+/// Cleared after the first grades load, so the semester auto-selection below
+/// runs exactly once and never overrides a choice the user made afterwards.
+static FIRST_GRADES_LOAD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
 
 async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState) {
     let categories_map = state.grade_categories.lock().await;
@@ -391,6 +512,11 @@ async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState)
     flat_dashboard_grades.sort_by(|a, b| b.date.cmp(&a.date));
     flat_dashboard_grades.truncate(5);
 
+    let grades_per_semester = (
+        grades_s1.values().map(|v| v.len()).sum::<usize>(),
+        grades_s2.values().map(|v| v.len()).sum::<usize>(),
+    );
+
     let mut all_subjects: HashSet<i64> = HashSet::new();
     all_subjects.extend(grades_s1.keys());
     all_subjects.extend(grades_s2.keys());
@@ -438,8 +564,21 @@ async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState)
             }
             let model = std::rc::Rc::new(slint::VecModel::from(final_list));
             let db_model = std::rc::Rc::new(slint::VecModel::from(flat_dashboard_grades));
-            
+
             if let Some(window) = window_weak.upgrade() {
+                // The view opens on semester 2 because that is the one that is
+                // current for most of the year — but in the autumn every subject
+                // then reads "brak ocen w tym semestrze" and the page looks
+                // broken. On the first load, open on the semester that actually
+                // has something in it; after that the user's choice stands.
+                if FIRST_GRADES_LOAD.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    let s1: usize = grades_per_semester.0;
+                    let s2: usize = grades_per_semester.1;
+                    if s2 == 0 && s1 > 0 {
+                        window.set_grades_semester(1);
+                    }
+                }
+
                 window.set_grades_list(model.into());
                 window.set_dashboard_recent_grades(db_model.into());
             }
@@ -1004,6 +1143,8 @@ async fn fetch_messages_data(client: LibrusClient, window_weak: slint::Weak<Main
 
     match client.fetch_inbox_rest(60).await {
         Ok(messages) => {
+            announce_new_messages(&messages);
+
             let mut ui_messages = Vec::with_capacity(messages.len());
             let mut unread = 0i32;
 
@@ -1656,6 +1797,13 @@ async fn main() -> Result<()> {
     #[cfg(debug_assertions)]
     tray::debug_show_flyout();
 
+    // The toast window is created from the event loop, not here: Slint only
+    // hands out the Win32 handle once the backend has realised the window, and
+    // `make_no_activate` has to run before the first frame is ever visible.
+    slint::Timer::single_shot(std::time::Duration::from_millis(1200), toast::install);
+    #[cfg(debug_assertions)]
+    toast::debug_show_sample();
+
     // Closing hides to the tray. Quitting is an explicit action in its menu.
     let mw_close = main_window.as_weak();
     main_window.on_window_close(move || {
@@ -2226,6 +2374,14 @@ async fn main() -> Result<()> {
                     refresh_all_data(client, main_window_weak.clone(), state_copy, date).await;
                 }
             } else {
+                // Two requests every ten minutes while hidden, on top of the
+                // tray's own polling. That is the price of being told about a
+                // new grade without opening the window, and it is still an
+                // order of magnitude below a full refresh.
+                if ticks % 10 == 0 {
+                    log::info!("Auto-refresh (news check)...");
+                    check_for_news(client.clone(), state_copy.clone()).await;
+                }
                 if ticks % 5 == 0 {
                     match client.fetch_unread_count().await {
                         Ok(unread) => {

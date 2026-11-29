@@ -14,6 +14,7 @@ import { HomeworkView, UIHomework } from "homework.slint";
 import { EventsView, UIEvent } from "events.slint";
 import { SettingsView } from "settings.slint";
 import { TitleBar } from "titlebar.slint";
+import { ToastCard } from "toast.slint";
 
 export component MainWindow inherits Window {
     title: "Librus Desktop";
@@ -148,239 +149,276 @@ export component MainWindow inherits Window {
 
     callback add-simulated-grade(int, string, float);
 
-    VerticalLayout {
-        spacing: 0px;
-        padding: 0px;
+    // ── Keyboard ────────────────────────────────────────────────────────────
+    // The whole shell lives inside one focus scope. Slint gives a key to the
+    // focused element first and only then lets it bubble to the ancestors,
+    // which is exactly what is wanted here: a letter typed into the login form
+    // stays in the form, while Ctrl+R is nobody's business but ours.
+    FocusScope {
+        init => { self.focus(); }
 
-        TitleBar {
-            title: "Librus Desktop";
-            subtitle: root.window-subtitle;
-            is-maximized: root.is-maximized;
-            unread: root.unread-count;
-            minimize => { root.window-minimize(); }
-            maximize => { root.window-maximize(); }
-            close => { root.window-close(); }
+        key-pressed(event) => {
+            if (event.modifiers.control) {
+                if (event.text == "r") {
+                    root.request-refresh();
+                    return accept;
+                }
+                // Ctrl+1..9 walks the sidebar in its own order.
+                if (root.active-page != 0) {
+                    if (event.text == "1") { root.active-page = 1; return accept; }
+                    if (event.text == "2") { root.active-page = 2; return accept; }
+                    if (event.text == "3") { root.active-page = 3; return accept; }
+                    if (event.text == "4") { root.active-page = 4; return accept; }
+                    if (event.text == "5") { root.active-page = 5; return accept; }
+                    if (event.text == "6") { root.active-page = 6; return accept; }
+                    if (event.text == "7") { root.active-page = 7; return accept; }
+                    if (event.text == "8") { root.active-page = 8; return accept; }
+                    if (event.text == "9") { root.active-page = 9; return accept; }
+                }
+            }
+            // Escape backs out of whatever is open, innermost first.
+            if (event.text == "\u{1b}") {
+                if (root.show-update-dialog) { root.show-update-dialog = false; return accept; }
+                if (root.show-synergia-dialog) { root.show-synergia-dialog = false; return accept; }
+                if (root.showing-details) { root.showing-details = false; return accept; }
+            }
+            reject
         }
 
-        HorizontalLayout {
+        VerticalLayout {
             spacing: 0px;
             padding: 0px;
 
-        if active-page != 0 : Sidebar {
-            active-page: active-page;
-            lucky-number: lucky-number;
-            jd-enabled: jd-enabled;
-            jd-leave-time: jd-leave-time;
-            jd-arrival-info: jd-arrival-info;
-            jd-lesson-day: jd-lesson-day;
-            jd-route-lines: jd-route-lines;
-            jd-route-summary: jd-route-summary;
-            jd-status: jd-status;
-            navigate(p) => {
-                active-page = p;
-            }
-            logout => { request-logout(); }
-            refresh => { request-refresh(); }
-        }
-
-        Rectangle {
-            background: Theme.bg-gradient;
-            clip: true;
-            horizontal-stretch: 1;
-
-            if active-page == 0 : LoginView {
-                error-message: login-error;
-                is-loading: is-logging-in;
-                login(email, password) => {
-                    request-login(email, password);
-                }
+            TitleBar {
+                title: "Librus Desktop";
+                subtitle: root.window-subtitle;
+                is-maximized: root.is-maximized;
+                unread: root.unread-count;
+                minimize => { root.window-minimize(); }
+                maximize => { root.window-maximize(); }
+                close => { root.window-close(); }
             }
 
-            if active-page == 1 : DashboardView {
-                user-name: user-name;
+            HorizontalLayout {
+                spacing: 0px;
+                padding: 0px;
+
+            if active-page != 0 : Sidebar {
+                active-page: active-page;
                 lucky-number: lucky-number;
-                lucky-number-day: lucky-number-day;
-                recent-grades: root.dashboard-recent-grades;
-                upcoming-homework: root.dashboard-upcoming-homework;
-                recent-announcements: root.dashboard-recent-announcements;
-                next-day-timetable: root.dashboard-next-day-timetable;
-                next-day-timetable-date: root.dashboard-next-day-timetable-date;
-            }
-
-            if active-page == 2 : TimetableView {
-                grid-rows: timetable-grid-rows;
-                day-headers: timetable-day-headers;
-                week-range: timetable-week-range;
-                today-col-index: timetable-today-col;
-                prev-week => { request-prev-week(); }
-                next-week => { request-next-week(); }
-            }
-
-            if active-page == 3 : GradesView {
-                subjects: grades-list;
-                semester-index <=> root.grades-semester;
-                back => { active-page = 1; }
-                add-simulated-grade(idx, val, weight) => {
-                    root.add-simulated-grade(idx, val, weight);
-                }
-            }
-
-            if active-page == 4 : AnnouncementsView {
-                notices: announcements-list;
-                back => { active-page = 1; }
-            }
-
-            if active-page == 5 : AttendanceView {
-                attendances: attendances_list;
-                frequency-str: attendance-frequency;
-                stats: attendance_stats;
-            }
-
-            if active-page == 6 : MessagesView {
-                messages: messages-list;
-                loading: messages-loading;
-                error: messages-error;
-                selected-message-body: selected-message-body;
-                showing-details: showing-details;
-                attachments: message-attachments;
-                download-status: download-status;
-                retry => { root.retry-messages(); }
-                request-message-details(id) => {
-                    root.request-message-details(id);
-                }
-                download-attachment(id, message, name) => {
-                    root.download-attachment(id, message, name);
-                }
-                open-downloads-folder => {
-                    root.open-downloads-folder();
-                }
-                close-details() => {
-                    root.showing-details = false;
-                }
-                back => { active-page = 1; }
-            }
-
-            if active-page == 7 : HomeworkView {
-                homework-list: homework-list;
-                back => { active-page = 1; }
-            }
-
-            if active-page == 8 : EventsView {
-                upcoming-events: events-upcoming;
-                today-events: events-today;
-                past-events: events-past;
-            }
-
-            if active-page == 9 : SettingsView {
                 jd-enabled: jd-enabled;
-                jd-city: jd-city;
-                jd-start-name: jd-start-name;
-                jd-start-type: jd-start-type;
-                jd-start-lat: jd-start-lat;
-                jd-start-lon: jd-start-lon;
-                jd-start-code: jd-start-code;
-                jd-dest-name: jd-dest-name;
-                jd-dest-type: jd-dest-type;
-                jd-dest-lat: jd-dest-lat;
-                jd-dest-lon: jd-dest-lon;
-                jd-dest-code: jd-dest-code;
-                jd-buffer: jd-buffer;
-                jd-avoid-lines: jd-avoid-lines;
-                jd-avoid-changes: jd-avoid-changes;
-                jd-prefer-metro: jd-prefer-metro;
-                jd-preferred-lines: jd-preferred-lines;
-                save-status: jd-save-status;
-                save-settings => {
-                    root.save-jakdojade-settings(
-                        self.jd-enabled,
-                        self.jd-city,
-                        self.jd-start-name,
-                        self.jd-start-type,
-                        self.jd-start-lat,
-                        self.jd-start-lon,
-                        self.jd-start-code,
-                        self.jd-dest-name,
-                        self.jd-dest-type,
-                        self.jd-dest-lat,
-                        self.jd-dest-lon,
-                        self.jd-dest-code,
-                        self.jd-buffer,
-                        self.jd-avoid-lines,
-                        self.jd-avoid-changes,
-                        self.jd-prefer-metro,
-                        self.jd-preferred-lines
-                    );
+                jd-leave-time: jd-leave-time;
+                jd-arrival-info: jd-arrival-info;
+                jd-lesson-day: jd-lesson-day;
+                jd-route-lines: jd-route-lines;
+                jd-route-summary: jd-route-summary;
+                jd-status: jd-status;
+                navigate(p) => {
+                    active-page = p;
                 }
+                logout => { request-logout(); }
+                refresh => { request-refresh(); }
             }
 
-            // ── Update dialog ────────────────────────────────────────────────
-            Modal {
-                open: root.show-update-dialog;
-                panel-width: 360px;
-                dismiss => { root.close-update-dialog(); }
+            Rectangle {
+                background: Theme.bg-gradient;
+                clip: true;
+                horizontal-stretch: 1;
 
-                HorizontalLayout {
-                    spacing: Theme.space-3;
-                    alignment: start;
-
-                    Rectangle {
-                        width: 34px;
-                        height: 34px;
-                        border-radius: Theme.radius-lg;
-                        background: Theme.accent-soft;
-                        Icon {
-                            icon: IconSet.Download;
-                            size: 16px;
-                            tint: Theme.accent-text;
-                            weight: 1.75;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                        }
-                    }
-
-                    VerticalLayout {
-                        spacing: 2px;
-                        horizontal-stretch: 1;
-                        SelectableText {
-                            text: "Dostępna aktualizacja";
-                            font-size: Theme.text-title;
-                            font-weight: 600;
-                            color: Theme.text;
-                        }
-                        SelectableText {
-                            text: "Wersja " + root.update-version;
-                            font-size: Theme.text-small;
-                            color: Theme.text-3;
-                        }
+                if active-page == 0 : LoginView {
+                    error-message: login-error;
+                    is-loading: is-logging-in;
+                    login(email, password) => {
+                        request-login(email, password);
                     }
                 }
 
-                SelectableText {
-                    text: root.update-status;
-                    font-size: Theme.text-small;
-                    color: Theme.text-2;
-                    wrap: word-wrap;
+                if active-page == 1 : DashboardView {
+                    user-name: user-name;
+                    lucky-number: lucky-number;
+                    lucky-number-day: lucky-number-day;
+                    recent-grades: root.dashboard-recent-grades;
+                    upcoming-homework: root.dashboard-upcoming-homework;
+                    recent-announcements: root.dashboard-recent-announcements;
+                    next-day-timetable: root.dashboard-next-day-timetable;
+                    next-day-timetable-date: root.dashboard-next-day-timetable-date;
                 }
 
-                HorizontalLayout {
-                    spacing: Theme.space-2;
+                if active-page == 2 : TimetableView {
+                    grid-rows: timetable-grid-rows;
+                    day-headers: timetable-day-headers;
+                    week-range: timetable-week-range;
+                    today-col-index: timetable-today-col;
+                    prev-week => { request-prev-week(); }
+                    next-week => { request-next-week(); }
+                }
 
-                    if !root.is-updating : Button {
-                        label: "Później";
-                        kind: ButtonKind.ghost;
-                        horizontal-stretch: 1;
-                        clicked => { root.close-update-dialog(); }
+                if active-page == 3 : GradesView {
+                    subjects: grades-list;
+                    semester-index <=> root.grades-semester;
+                    back => { active-page = 1; }
+                    add-simulated-grade(idx, val, weight) => {
+                        root.add-simulated-grade(idx, val, weight);
                     }
-                    Button {
-                        label: root.is-updating ? "Pobieranie…" : "Zainstaluj";
-                        kind: ButtonKind.primary;
-                        horizontal-stretch: 1;
-                        enabled: !root.is-updating;
-                        clicked => { root.request-install-update(); }
+                }
+
+                if active-page == 4 : AnnouncementsView {
+                    notices: announcements-list;
+                    back => { active-page = 1; }
+                }
+
+                if active-page == 5 : AttendanceView {
+                    attendances: attendances_list;
+                    frequency-str: attendance-frequency;
+                    stats: attendance_stats;
+                }
+
+                if active-page == 6 : MessagesView {
+                    messages: messages-list;
+                    loading: messages-loading;
+                    error: messages-error;
+                    selected-message-body: selected-message-body;
+                    showing-details: showing-details;
+                    attachments: message-attachments;
+                    download-status: download-status;
+                    retry => { root.retry-messages(); }
+                    request-message-details(id) => {
+                        root.request-message-details(id);
+                    }
+                    download-attachment(id, message, name) => {
+                        root.download-attachment(id, message, name);
+                    }
+                    open-downloads-folder => {
+                        root.open-downloads-folder();
+                    }
+                    close-details() => {
+                        root.showing-details = false;
+                    }
+                    back => { active-page = 1; }
+                }
+
+                if active-page == 7 : HomeworkView {
+                    homework-list: homework-list;
+                    back => { active-page = 1; }
+                }
+
+                if active-page == 8 : EventsView {
+                    upcoming-events: events-upcoming;
+                    today-events: events-today;
+                    past-events: events-past;
+                }
+
+                if active-page == 9 : SettingsView {
+                    jd-enabled: jd-enabled;
+                    jd-city: jd-city;
+                    jd-start-name: jd-start-name;
+                    jd-start-type: jd-start-type;
+                    jd-start-lat: jd-start-lat;
+                    jd-start-lon: jd-start-lon;
+                    jd-start-code: jd-start-code;
+                    jd-dest-name: jd-dest-name;
+                    jd-dest-type: jd-dest-type;
+                    jd-dest-lat: jd-dest-lat;
+                    jd-dest-lon: jd-dest-lon;
+                    jd-dest-code: jd-dest-code;
+                    jd-buffer: jd-buffer;
+                    jd-avoid-lines: jd-avoid-lines;
+                    jd-avoid-changes: jd-avoid-changes;
+                    jd-prefer-metro: jd-prefer-metro;
+                    jd-preferred-lines: jd-preferred-lines;
+                    save-status: jd-save-status;
+                    save-settings => {
+                        root.save-jakdojade-settings(
+                            self.jd-enabled,
+                            self.jd-city,
+                            self.jd-start-name,
+                            self.jd-start-type,
+                            self.jd-start-lat,
+                            self.jd-start-lon,
+                            self.jd-start-code,
+                            self.jd-dest-name,
+                            self.jd-dest-type,
+                            self.jd-dest-lat,
+                            self.jd-dest-lon,
+                            self.jd-dest-code,
+                            self.jd-buffer,
+                            self.jd-avoid-lines,
+                            self.jd-avoid-changes,
+                            self.jd-prefer-metro,
+                            self.jd-preferred-lines
+                        );
+                    }
+                }
+
+                // ── Update dialog ────────────────────────────────────────────────
+                Modal {
+                    open: root.show-update-dialog;
+                    panel-width: 360px;
+                    dismiss => { root.close-update-dialog(); }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: Theme.radius-lg;
+                            background: Theme.accent-soft;
+                            Icon {
+                                icon: IconSet.Download;
+                                size: 16px;
+                                tint: Theme.accent-text;
+                                weight: 1.75;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            SelectableText {
+                                text: "Dostępna aktualizacja";
+                                font-size: Theme.text-title;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            SelectableText {
+                                text: "Wersja " + root.update-version;
+                                font-size: Theme.text-small;
+                                color: Theme.text-3;
+                            }
+                        }
+                    }
+
+                    SelectableText {
+                        text: root.update-status;
+                        font-size: Theme.text-small;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+
+                        if !root.is-updating : Button {
+                            label: "Później";
+                            kind: ButtonKind.ghost;
+                            horizontal-stretch: 1;
+                            clicked => { root.close-update-dialog(); }
+                        }
+                        Button {
+                            label: root.is-updating ? "Pobieranie…" : "Zainstaluj";
+                            kind: ButtonKind.primary;
+                            horizontal-stretch: 1;
+                            enabled: !root.is-updating;
+                            clicked => { root.request-install-update(); }
+                        }
                     }
                 }
             }
-        }
+            }
         }
     }
 }
@@ -610,5 +648,37 @@ export component TrayPopup inherits Window {
                 }
             }
         }
+    }
+}
+
+// ── Toast ───────────────────────────────────────────────────────────────────
+// A second top-level window, like the tray flyout: frameless, always on top,
+// and never in the taskbar (`platform::make_no_activate` strips it from the
+// switcher and stops it from taking focus). Declared here rather than in
+// `toast.slint` because Slint only emits bindings for components of the
+// compiled root — a Window in an imported file is not reachable from Rust.
+
+export component ToastPopup inherits Window {
+    title: "Librus";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.surface;
+
+    width: 380px;
+    height: 72px;
+
+    in property <string> heading: "";
+    in property <string> body: "";
+    in property <int> kind: 0;
+
+    callback dismiss();
+    callback hover-changed(bool);
+
+    ToastCard {
+        heading: root.heading;
+        body: root.body;
+        kind: root.kind;
+        dismiss => { root.dismiss(); }
+        hover-changed(h) => { root.hover-changed(h); }
     }
 }

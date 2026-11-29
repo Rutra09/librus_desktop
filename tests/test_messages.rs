@@ -1,7 +1,5 @@
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[tokio::test]
     #[ignore] // Requires valid credentials
     async fn test_messages_auth() {
@@ -22,7 +20,7 @@ mod tests {
         let result = librus_front::api::messages_auth::login_messages(&auth_state).await;
         
         match result {
-            Ok((session_id, expiry)) => {
+            Ok((session_id, _cookie, expiry)) => {
                 println!("Messages auth successful!");
                 println!("Session ID: {}", session_id);
                 println!("Expiry: {}", expiry);

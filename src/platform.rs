@@ -47,8 +47,8 @@ mod imp {
         DWMWCP_ROUND,
     };
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, ScreenToClient, MONITORINFO,
-        MONITOR_DEFAULTTONEAREST,
+        GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, ScreenToClient, HMONITOR,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -256,6 +256,24 @@ mod imp {
     /// Work area (left, top, right, bottom) of the monitor containing a point.
     pub fn work_area_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
         let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+        work_area_of(monitor)
+    }
+
+    /// Work area of the monitor a window sits on.
+    ///
+    /// Notifications belong where the user is looking, which is the monitor of
+    /// the foreground window — the pointer can be parked on a second screen
+    /// while the work happens on the first one.
+    pub fn work_area_of_window(raw_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        if raw_hwnd == 0 {
+            return None;
+        }
+        let hwnd = HWND(raw_hwnd as *mut core::ffi::c_void);
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        work_area_of(monitor)
+    }
+
+    fn work_area_of(monitor: HMONITOR) -> Option<(i32, i32, i32, i32)> {
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -270,6 +288,28 @@ mod imp {
 
     pub fn foreground_hwnd() -> isize {
         unsafe { GetForegroundWindow().0 as isize }
+    }
+
+    /// Take a window out of the taskbar and the Alt-Tab switcher, and forbid it
+    /// from ever becoming active.
+    ///
+    /// For the toast: an always-on-top card that pulls the caret out of whatever
+    /// the user is typing in is not a notification, it is an interruption. With
+    /// `WS_EX_NOACTIVATE` the shell shows it without touching focus, and
+    /// `WS_EX_TOOLWINDOW` keeps a 72 px strip out of the window list.
+    pub fn make_no_activate(raw_hwnd: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        };
+
+        let hwnd = HWND(raw_hwnd as *mut core::ffi::c_void);
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let wanted = style | WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE.0 as isize;
+            if wanted != style {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted);
+            }
+        }
     }
 }
 
@@ -292,9 +332,13 @@ mod imp {
     pub fn work_area_at(_x: i32, _y: i32) -> Option<(i32, i32, i32, i32)> {
         None
     }
+    pub fn work_area_of_window(_raw_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
     pub fn foreground_hwnd() -> isize {
         0
     }
+    pub fn make_no_activate(_raw_hwnd: isize) {}
 }
 
 #[cfg(not(windows))]
