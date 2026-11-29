@@ -461,3 +461,69 @@ impl LibrusClient {
         Ok(result.trim().to_string())
     }
 }
+
+// ---------------------------------------------------------------------------
+// Messages, REST flavour (attachments + unread counter)
+// ---------------------------------------------------------------------------
+
+impl LibrusClient {
+    /// A `DZIENNIKSID` cookie that is valid right now, logging in again if the
+    /// cached one has expired.
+    pub async fn messages_cookie(&self) -> Result<String> {
+        let now = chrono::Utc::now().timestamp();
+        if let Some((sid, expiry)) = self.get_messages_session().await {
+            if expiry > now {
+                return Ok(sid);
+            }
+        }
+        let (sid, synergia, expiry) = self.login_messages_with_retry().await?;
+        self.set_messages_session(sid.clone(), synergia, expiry).await;
+        Ok(sid)
+    }
+
+    /// Inbox from the JSON API. Falls back to one session refresh, because a
+    /// revoked cookie answers 401 rather than an XML `eAccessDeny`.
+    pub async fn fetch_inbox_rest(&self, limit: u32) -> Result<Vec<Message>> {
+        let cookie = self.messages_cookie().await?;
+        match super::messages_api::inbox(&cookie, limit).await {
+            Ok(messages) => Ok(messages),
+            Err(e) => {
+                log::warn!("[messages] REST inbox failed ({e}); refreshing the session");
+                let cookie = self.force_refresh_messages_session().await?;
+                super::messages_api::inbox(&cookie, limit).await
+            }
+        }
+    }
+
+    /// Unread inbox count — one small request, used by the tray and title bar.
+    pub async fn fetch_unread_count(&self) -> Result<u32> {
+        let cookie = self.messages_cookie().await?;
+        super::messages_api::unread_count(&cookie).await
+    }
+
+    /// Message body (decoded) and its attachments.
+    pub async fn fetch_message_detail(&self, message_id: i64) -> Result<super::messages_api::MessageDetail> {
+        let cookie = self.messages_cookie().await?;
+        match super::messages_api::detail(&cookie, message_id).await {
+            Ok(detail) => Ok(detail),
+            Err(e) => {
+                log::warn!("[messages] detail failed ({e}); refreshing the session");
+                let cookie = self.force_refresh_messages_session().await?;
+                super::messages_api::detail(&cookie, message_id).await
+            }
+        }
+    }
+
+    /// Attachment bytes.
+    pub async fn download_attachment(&self, attachment_id: &str, message_id: &str) -> Result<Vec<u8>> {
+        let cookie = self.messages_cookie().await?;
+        match super::messages_api::download(&cookie, attachment_id, message_id).await {
+            Ok(bytes) => Ok(bytes),
+            Err(e) => {
+                log::warn!("[messages] attachment failed ({e}); refreshing the session");
+                let cookie = self.force_refresh_messages_session().await?;
+                super::messages_api::download(&cookie, attachment_id, message_id).await
+            }
+        }
+    }
+}

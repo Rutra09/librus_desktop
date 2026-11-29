@@ -18,6 +18,8 @@ use librus_front::perf;
 
 slint::include_modules!();
 
+mod tray;
+
 fn session_to_auth(s: session::Session) -> AuthState {
     AuthState {
         access_token: s.access_token,
@@ -145,7 +147,8 @@ async fn fetch_dashboard_data(client: LibrusClient, window_weak: slint::Weak<Mai
                 let first = me.me.user.as_ref().and_then(|u| u.first_name.as_deref()).unwrap_or("");
                 let last = me.me.user.as_ref().and_then(|u| u.last_name.as_deref()).unwrap_or("");
                 let name = format!("{} {}", first, last);
-                window.set_user_name(name.into());
+                window.set_user_name(name.clone().into());
+                window.set_window_subtitle(name.into());
             }
             if let Ok(Some(lucky)) = lucky_res {
                  if let Some(num) = lucky.lucky_number {
@@ -164,6 +167,66 @@ fn get_current_monday() -> NaiveDate {
     let weekday = today.weekday().num_days_from_monday();
     today - Duration::days(weekday as i64)
 }
+
+/// "1.2 MB" / "340 KB" / "12 B" — the attachment list is a size hint, not a
+/// measurement, so one decimal is plenty.
+fn human_size(bytes: Option<u64>) -> String {
+    match bytes {
+        Some(b) if b >= 1024 * 1024 => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+        Some(b) if b >= 1024 => format!("{:.0} KB", b as f64 / 1024.0),
+        Some(b) => format!("{} B", b),
+        None => String::new(),
+    }
+}
+
+fn downloads_dir() -> std::path::PathBuf {
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.download_dir().map(|p| p.to_path_buf()))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
+}
+
+/// `Pobrane/umowa.pdf` → `Pobrane/umowa (1).pdf` when the first one exists.
+/// Keeps the teacher's filename (the user asked for the file, not our naming).
+fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    // A filename from a remote server must not be able to escape the folder.
+    let safe: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let safe = if safe.trim().is_empty() {
+        "zalacznik".to_string()
+    } else {
+        safe.trim().to_string()
+    };
+
+    let candidate = dir.join(&safe);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let path = std::path::Path::new(&safe);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("zalacznik");
+    let ext = path.extension().and_then(|s| s.to_str());
+
+    for i in 1..1000 {
+        let name = match ext {
+            Some(ext) => format!("{} ({}).{}", stem, i, ext),
+            None => format!("{} ({})", stem, i),
+        };
+        let candidate = dir.join(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+
+    dir.join(safe)
+}
+
 
 fn hex_to_color(hex: &str) -> slint::Color {
     if hex.len() == 6 {
@@ -897,49 +960,102 @@ async fn fetch_attendances_data(client: LibrusClient, window_weak: slint::Weak<M
     }
 }
 
+/// Short, human-readable reason for a failed messages handshake. The raw error
+/// carries HTTP statuses and XML fragments; the user needs to know whether to
+/// retry or to log in again.
+fn friendly_messages_error(e: &anyhow::Error) -> String {
+    let raw = format!("{e:#}");
+    let lower = raw.to_lowercase();
+
+    if lower.contains("no saved credentials") {
+        return "Brak zapisanych danych logowania. Wyloguj się i zaloguj ponownie.".to_string();
+    }
+    if lower.contains("przerwa") {
+        return "Librus ma przerwę techniczną. Spróbuj później.".to_string();
+    }
+    if lower.contains("captcha") {
+        return "Librus poprosił o captchę — zaloguj się w przeglądarce i wróć tutaj.".to_string();
+    }
+    if lower.contains("timeout") || lower.contains("timed out") || lower.contains("connect") {
+        return "Brak połączenia z Librusem. Sprawdź internet.".to_string();
+    }
+
+    raw.chars().take(160).collect()
+}
+
+fn set_messages_loading(window_weak: &slint::Weak<MainWindow>, loading: bool) {
+    let window_weak = window_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(window) = window_weak.upgrade() {
+            window.set_messages_loading(loading);
+            if loading {
+                window.set_messages_error("".into());
+            }
+        }
+    });
+}
+
+/// Inbox, unread counter and the tray badge.
+///
+/// Uses the JSON API (`/api/inbox/...`): one request instead of the XML
+/// handshake, and it carries the attachment flag the list view needs.
 async fn fetch_messages_data(client: LibrusClient, window_weak: slint::Weak<MainWindow>) {
-    
-    log::info!("Fetching messages...");
-    match client.fetch_messages().await {
+    set_messages_loading(&window_weak, true);
+
+    match client.fetch_inbox_rest(60).await {
         Ok(messages) => {
-            log::info!("Received {} messages", messages.len());
-            let mut ui_messages = Vec::new();
-            
+            let mut ui_messages = Vec::with_capacity(messages.len());
+            let mut unread = 0i32;
+
             for msg in messages {
-                // Parse date to simpler format (just date part)
-                let date_str = msg.send_date
+                let date_str = msg
+                    .send_date
                     .split('T')
                     .next()
                     .unwrap_or(&msg.send_date)
                     .to_string();
-                
-                log::info!("Message: {} from {}", msg.subject, msg.sender_name);
-                
+                let is_read = msg.read_date.is_some();
+                if !is_read {
+                    unread += 1;
+                }
+
                 ui_messages.push(UIMessage {
                     id: msg.id as i32,
                     subject: msg.subject.into(),
                     sender: msg.sender_name.into(),
                     date: date_str.into(),
-                    read: msg.read_date.is_some(),
+                    read: is_read,
                     has_attachments: msg.has_attachments,
                 });
             }
 
-            // reverse order
-            ui_messages.reverse();
-            
+            // The API already answers newest-first, which is what the list wants.
+            log::info!("[messages] {} wiadomości, {} nieprzeczytanych", ui_messages.len(), unread);
+            tray::update(|t| t.unread = unread);
+
             let _ = slint::invoke_from_event_loop(move || {
-                let model = std::rc::Rc::new(slint::VecModel::from(ui_messages));
                 if let Some(window) = window_weak.upgrade() {
+                    let model = std::rc::Rc::new(slint::VecModel::from(ui_messages));
                     window.set_messages_list(model.into());
+                    window.set_messages_loading(false);
+                    window.set_messages_error("".into());
+                    window.set_unread_count(unread);
                 }
             });
         }
         Err(e) => {
-            log::error!("Failed to fetch messages: {:?}", e);
+            log::error!("Failed to fetch messages: {e:?}");
+            let msg = friendly_messages_error(&e);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(window) = window_weak.upgrade() {
+                    window.set_messages_loading(false);
+                    window.set_messages_error(msg.into());
+                }
+            });
         }
     }
 }
+
 async fn fetch_homework_data(client: LibrusClient, window_weak: slint::Weak<MainWindow>, state: AppState) {
     // 1. Fetch Categories (if empty)
     {
@@ -1188,6 +1304,13 @@ async fn fetch_jakdojade_commute(
                 window.set_jd_status("Integracja wyłączona".into());
             }
         });
+        tray::update(|t| {
+            t.departure_clock.clear();
+            t.departure_at = None;
+            t.lines.clear();
+            t.status = "Dojazd wyłączony".to_string();
+        });
+        tray::refresh_now();
         return;
     }
 
@@ -1314,6 +1437,13 @@ async fn fetch_jakdojade_commute(
                     window.set_jd_status("Brak nadchodzących lekcji".into());
                 }
             });
+            tray::update(|t| {
+                t.departure_clock.clear();
+                t.departure_at = None;
+                t.lines.clear();
+                t.status = "Brak nadchodzących lekcji".to_string();
+            });
+            tray::refresh_now();
             return;
         }
     };
@@ -1349,6 +1479,23 @@ async fn fetch_jakdojade_commute(
             let arr_info = format!("Dojazd na {} ({})", lesson_time_str, subject_name);
             let summary = format!("{} ({} min)", route.summary_text, route.total_minutes);
 
+            // Tray model. The departure is stored as a real datetime, so the
+            // countdown next to the clock is pure arithmetic — no request.
+            let departure_at = chrono::NaiveTime::parse_from_str(&route.departure_time, "%H:%M")
+                .ok()
+                .map(|t| chrono::NaiveDateTime::new(target_date, t));
+            let tray_lesson = format!("{} · {} {}", day_label, lesson_time_str, subject_name);
+            tray::update(|t| {
+                t.departure_clock = route.departure_time.clone();
+                t.departure_at = departure_at;
+                t.lines = route.lines_text.clone();
+                t.duration = format!("{} min", route.total_minutes);
+                t.summary = summary.clone();
+                t.lesson = tray_lesson;
+                t.status.clear();
+            });
+            tray::refresh_now();
+
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(window) = window_weak_ok.upgrade() {
                     window.set_jd_leave_time(route.departure_time.into());
@@ -1363,13 +1510,27 @@ async fn fetch_jakdojade_commute(
         }
         Err(e) => {
             log::error!("Failed to fetch Jakdojade route: {:?}", e);
-            let err_msg = format!("Błąd trasy: {}", e);
+            // The label is one line wide. An upstream error page arriving here
+            // would render as a wall of markup, so flatten and cap it.
+            let raw = format!("{}", e).replace(['\r', '\n'], " ");
+            let err_msg = if raw.chars().count() > 160 {
+                format!("Błąd trasy: {}…", raw.chars().take(160).collect::<String>())
+            } else {
+                format!("Błąd trasy: {}", raw)
+            };
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(window) = window_weak.upgrade() {
                     window.set_jd_leave_time("".into());
                     window.set_jd_status(err_msg.into());
                 }
             });
+            tray::update(|t| {
+                t.departure_clock.clear();
+                t.departure_at = None;
+                t.lines.clear();
+                t.status = "Błąd trasy".to_string();
+            });
+            tray::refresh_now();
         }
     }
 }
@@ -1418,6 +1579,10 @@ async fn refresh_all_data(client: LibrusClient, window_weak: slint::Weak<MainWin
     perf::mark("all data ready");
     log::info!("[perf] {} HTTP requests this process", librus_front::api::client::request_count());
     log::info!("Refresh complete.");
+
+    // The tray reads the same model the views do; push it once the refresh has
+    // landed instead of letting it wait for the next tick.
+    tray::refresh_now();
 }
 
 
@@ -1445,6 +1610,71 @@ async fn main() -> Result<()> {
     // Initialize UI
     let main_window = MainWindow::new()?;
     perf::mark("window created");
+
+    // Frameless window: give Win32 back the caption/resize hit-test, otherwise
+    // the window can be neither dragged nor resized (see src/platform.rs).
+    // Deferred: the HWND only exists once the backend has realised the window.
+    librus_front::platform::install_when_ready(main_window.as_weak());
+
+    // ── Title bar ───────────────────────────────────────────────────────────
+    let mw_min = main_window.as_weak();
+    main_window.on_window_minimize(move || {
+        if let Some(window) = mw_min.upgrade() {
+            window.window().set_minimized(true);
+        }
+    });
+
+    let mw_max = main_window.as_weak();
+    main_window.on_window_maximize(move || {
+        if let Some(window) = mw_max.upgrade() {
+            let next = !window.window().is_maximized();
+            window.window().set_maximized(next);
+            window.set_is_maximized(next);
+        }
+    });
+
+    // ── Tray ────────────────────────────────────────────────────────────────
+    // Created before the first refresh so the icon is there from the start.
+    let refresh_weak = main_window.as_weak();
+    let on_tray_refresh = move || {
+        let weak = refresh_weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(window) = weak.upgrade() {
+                window.invoke_request_refresh();
+            }
+        });
+    };
+    let on_tray_quit = move || {
+        let _ = slint::invoke_from_event_loop(|| {
+            let _ = slint::quit_event_loop();
+        });
+    };
+    let tray_ready = tray::install(&main_window, on_tray_refresh, on_tray_quit);
+    if !tray_ready {
+        log::warn!("tray unavailable — closing the window will exit the app");
+    }
+    #[cfg(debug_assertions)]
+    tray::debug_show_flyout();
+
+    // Closing hides to the tray. Quitting is an explicit action in its menu.
+    let mw_close = main_window.as_weak();
+    main_window.on_window_close(move || {
+        if !tray_ready {
+            let _ = slint::quit_event_loop();
+            return;
+        }
+        if let Some(window) = mw_close.upgrade() {
+            let _ = window.hide();
+        }
+    });
+
+    // Alt+F4 / the shell's close button go through the same decision.
+    if tray_ready {
+        main_window
+            .window()
+            .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+    }
+
     let app_state = Arc::new(Mutex::new(AppState::new()));
 
     if let Ok(jd_cfg) = librus_front::api::jakdojade::load_config() {
@@ -1757,22 +1987,129 @@ async fn main() -> Result<()> {
                 let client_clone = client.clone();
                 drop(state);
 
-                match client_clone.fetch_message_content(id).await {
-                    Ok(content) => {
+                match client_clone.fetch_message_detail(id as i64).await {
+                    Ok(detail) => {
+                        let message_id = detail.id.clone();
+                        let attachments: Vec<UIAttachment> = detail
+                            .attachments
+                            .iter()
+                            .map(|a| UIAttachment {
+                                id: a.id.as_str().into(),
+                                message_id: message_id.as_str().into(),
+                                name: a.name.as_str().into(),
+                                size: human_size(a.size).into(),
+                            })
+                            .collect();
+
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(window) = main_window_weak.upgrade() {
-                                window.set_selected_message_body(content.into());
+                                window.set_selected_message_body(detail.body.into());
+                                window.set_message_attachments(
+                                    std::rc::Rc::new(slint::VecModel::from(attachments)).into(),
+                                );
+                                window.set_download_status("".into());
                                 window.set_showing_details(true);
                             }
                         });
                     }
                     Err(e) => {
                         log::error!("Failed to fetch message details: {:?}", e);
+                        let msg = friendly_messages_error(&e);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(window) = main_window_weak.upgrade() {
+                                window.set_selected_message_body(msg.into());
+                                window.set_message_attachments(
+                                    std::rc::Rc::new(slint::VecModel::from(
+                                        Vec::<UIAttachment>::new(),
+                                    ))
+                                    .into(),
+                                );
+                                window.set_showing_details(true);
+                            }
+                        });
                     }
                 }
             }
         });
     });
+
+    // ── Attachment download ─────────────────────────────────────────────────
+    // Saved straight into the user's Pobrane folder with the name the teacher
+    // used; a second download of the same file gets " (1)" instead of silently
+    // overwriting the first.
+    let main_window_weak = main_window.as_weak();
+    let app_state_clone = app_state.clone();
+    main_window.on_download_attachment(move |attachment_id, message_id, name| {
+        let main_window_weak = main_window_weak.clone();
+        let app_state_clone = app_state_clone.clone();
+        let attachment_id = attachment_id.to_string();
+        let message_id = message_id.to_string();
+        let name = name.to_string();
+
+        tokio::spawn(async move {
+            let state = app_state_clone.lock().await;
+            let client = state.client.clone();
+            drop(state);
+
+            let Some(client) = client else { return };
+
+            let result = client.download_attachment(&attachment_id, &message_id).await;
+
+            let status = match result {
+                Ok(bytes) => {
+                    let dir = downloads_dir();
+                    let target = unique_path(&dir, &name);
+                    match std::fs::write(&target, &bytes) {
+                        Ok(()) => {
+                            log::info!("Zapisano załącznik: {}", target.display());
+                            format!("Zapisano: {}", target.display())
+                        }
+                        Err(e) => format!("Nie udało się zapisać: {e}"),
+                    }
+                }
+                Err(e) => {
+                    log::error!("Attachment download failed: {e:?}");
+                    format!("Błąd pobierania: {}", friendly_messages_error(&e))
+                }
+            };
+
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(window) = main_window_weak.upgrade() {
+                    window.set_download_status(status.into());
+                }
+            });
+        });
+    });
+
+    let main_window_weak = main_window.as_weak();
+    main_window.on_open_downloads_folder(move || {
+        let dir = downloads_dir();
+        if let Err(e) = std::process::Command::new("explorer").arg(&dir).spawn() {
+            log::error!("Nie udało się otworzyć folderu Pobrane: {e}");
+        }
+        if let Some(window) = main_window_weak.upgrade() {
+            window.set_download_status(format!("Folder: {}", dir.display()).into());
+        }
+    });
+
+    // ── Retry the messages handshake ────────────────────────────────────────
+    let main_window_weak = main_window.as_weak();
+    let app_state_clone = app_state.clone();
+    main_window.on_retry_messages(move || {
+        let main_window_weak = main_window_weak.clone();
+        let app_state_clone = app_state_clone.clone();
+
+        tokio::spawn(async move {
+            let state = app_state_clone.lock().await;
+            let client = state.client.clone();
+            drop(state);
+
+            if let Some(client) = client {
+                fetch_messages_data(client, main_window_weak).await;
+            }
+        });
+    });
+
 
     // Synergia Credentials Callbacks
     let main_window_weak = main_window.as_weak();
@@ -1849,34 +2186,63 @@ async fn main() -> Result<()> {
         });
     });
 
-    // Auto-Refresh Loop (5 minutes)
+    // Auto-refresh, paced by what the user can actually see.
+    //
+    // Visible window: the full refresh every 5 minutes, as before.
+    // Hidden to the tray: only the two numbers the tray shows — the unread
+    // count (one small request) every 5 minutes and the route every 15. An app
+    // sitting in the tray overnight therefore costs ~20 requests an hour
+    // instead of 216, and none of them is a full refresh.
     let main_window_weak = main_window.as_weak();
     let app_state_clone = app_state.clone();
     let week_start_refresh = current_week_start.clone();
 
     tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(tokio::time::Duration::from_secs(300)).await; // 5 minutes
-            
-            let state = app_state_clone.lock().await;
-            if let Some(client) = &state.client {
-                let client_clone = client.clone();
-                let state_copy = state.clone();
-                drop(state);
-                
-                // Check if window is still alive
-                if main_window_weak.upgrade().is_none() {
-                    break;
-                }
+        let mut ticks: u64 = 0;
 
-                let date = week_start_refresh.lock().await.clone();
-                log::info!("Auto-refresh initiated...");
-                refresh_all_data(client_clone, main_window_weak.clone(), state_copy, date).await;
+        loop {
+            tokio::time::sleep(tokio::time::Duration::from_secs(60)).await;
+            ticks += 1;
+
+            let state = app_state_clone.lock().await;
+            let Some(client) = state.client.clone() else {
+                drop(state);
+                continue;
+            };
+            let state_copy = state.clone();
+            drop(state);
+
+            // Scoped on purpose: the Slint handle is not `Send`, so it must not
+            // be alive across the awaits below.
+            let visible = match main_window_weak.upgrade() {
+                Some(window) => window.window().is_visible() && !window.window().is_minimized(),
+                None => break,
+            };
+
+            if visible {
+                if ticks % 5 == 0 {
+                    let date = week_start_refresh.lock().await.clone();
+                    log::info!("Auto-refresh (visible)...");
+                    refresh_all_data(client, main_window_weak.clone(), state_copy, date).await;
+                }
             } else {
-                 drop(state);
+                if ticks % 5 == 0 {
+                    match client.fetch_unread_count().await {
+                        Ok(unread) => {
+                            tray::update(|t| t.unread = unread as i32);
+                            tray::refresh_now();
+                        }
+                        Err(e) => log::debug!("tray: unread refresh failed: {e:?}"),
+                    }
+                }
+                if ticks % 15 == 0 {
+                    log::info!("Auto-refresh (tray)...");
+                    fetch_jakdojade_commute(client, main_window_weak.clone(), state_copy).await;
+                }
             }
         }
     });
+
 
     // Remove skip callback - no longer needed with inline form
 

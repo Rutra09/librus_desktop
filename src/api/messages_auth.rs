@@ -110,6 +110,7 @@ pub async fn login_messages(
             .context("Failed to send request in Synergia login loop")?;
 
         let status = response.status();
+        log::info!("[messages] token hop {} -> {}", status.as_u16(), current_url);
 
         if status.is_redirection() {
             if let Some(location) = response.headers().get("location").and_then(|v| v.to_str().ok()) {
@@ -133,7 +134,11 @@ pub async fn login_messages(
 
     // Step 2b: Access the messages module to trigger AutoLogon, which is what
     // sets DZIENNIKSID for wiadomosci.librus.pl.
-    current_url = "https://synergia.librus.pl/wiadomosci2".to_string();
+    //
+    // `/wiadomosci3` is the current module; `/wiadomosci2` is the legacy one and
+    // now answers with a `MultiDomainLogon` redirect (captcha) even for a valid
+    // token.
+    current_url = "https://synergia.librus.pl/wiadomosci3".to_string();
 
     for _ in 0..10 {
         let response = client_with_cookies
@@ -143,17 +148,21 @@ pub async fn login_messages(
             .context("Failed to send request in Messages login loop")?;
 
         let status = response.status();
+        log::info!("[messages] module hop {} -> {}", status.as_u16(), current_url);
 
         if status.is_redirection() {
             if let Some(location) = response.headers().get("location").and_then(|v| v.to_str().ok()) {
+                log::info!("[messages]   location: {}", location);
                 if location.contains("AutoLogon") {
                     // Cookies are already in the jar; following this redirect
                     // would only burn the one-time session id.
                     break;
                 }
-                if location.contains("MultiDomainLogon") {
-                    return Err(MessagesAuthError::Captcha);
-                }
+                // NOTE: `MultiDomainLogon` is *not* a captcha. It is Synergia's
+                // cross-domain hand-off to wiadomosci.librus.pl
+                // (`.../MultiDomainLogon/token/<t>/login/<u>/target/L25vd3k/from/c3luZXJnaWE`)
+                // and it is exactly the request that issues the messages cookie.
+                // It has to be followed, not rejected.
                 current_url = resolve(current_url.as_str(), location)?;
                 continue;
             }
@@ -186,15 +195,20 @@ pub async fn login_messages(
         .or_else(|| extract_cookie(&synergia_cookies_str, "DZIENNIKSID"))
         .map(|v| v.replace("-MAINT", "").replace("MAINT", ""));
 
-    match dzienniksid {
-        Some(sid) if !sid.is_empty() => {
-            let expiry = chrono::Utc::now().timestamp() + (45 * 60);
-            // Only DZIENNIKSID: extra cookies from the redirect chain have been
-            // observed to make the XML API answer `eAccessDeny`.
-            Ok((format!("DZIENNIKSID={}", sid), synergia_cookies_str, expiry))
+    // The JSON API (`wiadomosci.librus.pl/api/...`) wants the whole cookie set
+    // the hand-off issued, not just DZIENNIKSID — the legacy XML module was the
+    // one that answered `eAccessDeny` when extra cookies were attached.
+    let messages_cookie = if !cookies_str.trim().is_empty() {
+        cookies_str
+    } else {
+        match dzienniksid {
+            Some(sid) if !sid.is_empty() => format!("DZIENNIKSID={}", sid),
+            _ => return Err(MessagesAuthError::NoSession),
         }
-        _ => Err(MessagesAuthError::NoSession),
-    }
+    };
+
+    let expiry = chrono::Utc::now().timestamp() + (45 * 60);
+    Ok((messages_cookie, synergia_cookies_str, expiry))
 }
 
 /// Resolve a `Location` header against the URL that produced it.

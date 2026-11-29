@@ -416,6 +416,25 @@ impl LibrusClient {
     pub async fn login_messages_with_retry(&self) -> Result<(String, String, i64)> {
         let _single_flight = self.messages_login.lock().await;
 
+        // Someone may have established the session while we were queued on the
+        // mutex. Without this check the two startup callers (homework and
+        // messages) each ran a full handshake back to back; the second one
+        // burns a single-use AutoLoginToken and Synergia answers with
+        // MultiDomainLogon, which is the captcha the user sees as "login does
+        // not work".
+        {
+            let auth = self.auth.lock().await;
+            if let (Some(sid), Some(synergia), Some(expiry)) = (
+                auth.messages_session_id.as_ref(),
+                auth.synergia_cookie.as_ref(),
+                auth.messages_session_expiry,
+            ) {
+                if expiry > chrono::Utc::now().timestamp() {
+                    return Ok((sid.clone(), synergia.clone(), expiry));
+                }
+            }
+        }
+
         // Never hand an expired bearer token to `AutoLoginToken`. `ensure_token`
         // refreshes it under the auth lock, so the clone below is always fresh —
         // the previous code cloned the state as-is and posted whatever was on

@@ -2,14 +2,29 @@ use anyhow::{Context, Result};
 use base64::Engine;
 use directories::ProjectDirs;
 use hmac::{Hmac, Mac};
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, ORIGIN, REFERER, USER_AGENT,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha512};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
 type HmacSha512 = Hmac<Sha512>;
+
+/// The web app talks to this API from `jakdojade.pl`, so every request carries
+/// that origin. Cloudflare has a rule on `/api/jd/*` that rejects anything
+/// arriving without it — the registration endpoint is lax, route search is not.
+const JD_ORIGIN: &str = "https://jakdojade.pl";
+const JD_REFERER: &str = "https://jakdojade.pl/";
+const JD_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:129.0) Gecko/20100101 Firefox/129.0";
+
+/// The 401 recovery registers a new anonymous profile. The server throttles
+/// that hard, so the whole process gets exactly one attempt.
+static AUTH_RETRY_SPENT: AtomicBool = AtomicBool::new(false);
 
 fn base64_url(input: &[u8]) -> String {
     let b64 = base64::engine::general_purpose::STANDARD.encode(input);
@@ -163,6 +178,122 @@ pub fn load_config() -> Result<JakdojadeConfig> {
     Ok(config)
 }
 
+/// Cloudflare hands back a full HTML page instead of a JSON error. Anything that
+/// is going to be shown to a human has to be cut down to one line first.
+fn is_waf_block(res: &reqwest::Response) -> bool {
+    let status = res.status();
+    if status != reqwest::StatusCode::FORBIDDEN
+        && status != reqwest::StatusCode::TOO_MANY_REQUESTS
+        && status != reqwest::StatusCode::SERVICE_UNAVAILABLE
+    {
+        return false;
+    }
+    res.headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.contains("text/html"))
+        .unwrap_or(false)
+}
+
+fn cf_ray(res: &reqwest::Response) -> Option<String> {
+    res.headers()
+        .get("cf-ray")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+}
+
+/// jakdojade returns `2026-11-26T22:16:00.000+0100` — an offset without a colon,
+/// which is not RFC3339, so chrono's RFC3339 parser refuses it. Both formats are
+/// tried, plus a naive fallback treated as UTC.
+fn parse_jd_time(raw: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Some(dt);
+    }
+    for fmt in ["%Y-%m-%dT%H:%M:%S%.f%z", "%Y-%m-%dT%H:%M:%S%z"] {
+        if let Ok(dt) = chrono::DateTime::parse_from_str(raw, fmt) {
+            return Some(dt);
+        }
+    }
+    let naive_src = raw.strip_suffix('Z').unwrap_or(raw);
+    for fmt in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S"] {
+        if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(naive_src, fmt) {
+            return Some(chrono::DateTime::from_naive_utc_and_offset(
+                ndt,
+                chrono::FixedOffset::east_opt(0)?,
+            ));
+        }
+    }
+    None
+}
+
+fn format_time(raw: &str) -> String {
+    if let Some(dt) = parse_jd_time(raw) {
+        return dt
+            .with_timezone(&chrono::Local)
+            .format("%H:%M")
+            .to_string();
+    }
+    // Last resort: the clock digits are still in there somewhere.
+    if let Some(t) = raw.split('T').nth(1) {
+        let clock: String = t.chars().take(5).collect();
+        if clock.len() == 5 {
+            return clock;
+        }
+    }
+    raw.to_string()
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+fn describe_failure(
+    status: reqwest::StatusCode,
+    ray: Option<&str>,
+    body: &str,
+) -> String {
+    let head = truncate(body, 400).to_ascii_lowercase();
+    let looks_html =
+        head.contains("<!doctype") || head.contains("<html") || head.contains("cloudflare");
+    let ray_suffix = ray.map(|r| format!(", cf-ray {}", r)).unwrap_or_default();
+
+    if looks_html {
+        return format!(
+            "Jakdojade: Cloudflare zablokował zapytanie (HTTP {}{})",
+            status.as_u16(),
+            ray_suffix
+        );
+    }
+
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return format!(
+            "Jakdojade: profil odrzucony przez auth (AUTH_UNKNOWN_USER{}) — \
+             limit rejestracji anonimowych z tego IP, spróbuj później",
+            ray_suffix
+        );
+    }
+
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        format!("Jakdojade: HTTP {}{}", status.as_u16(), ray_suffix)
+    } else {
+        format!(
+            "Jakdojade: HTTP {}{} — {}",
+            status.as_u16(),
+            ray_suffix,
+            truncate(trimmed, 200)
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedRouteResult {
     pub departure_time: String, // "07:25"
@@ -194,13 +325,29 @@ impl JakdojadeClient {
 
     fn build_base_headers(device_id: &str, timestamp: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            USER_AGENT,
-            HeaderValue::from_static(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:129.0) Gecko/20100101 Firefox/129.0",
-            ),
-        );
+        headers.insert(USER_AGENT, HeaderValue::from_static(JD_UA));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/json, text/plain, */*"),
+        );
+        headers.insert(
+            ACCEPT_LANGUAGE,
+            HeaderValue::from_static("pl-PL,pl;q=0.9,en;q=0.5"),
+        );
+        headers.insert(ORIGIN, HeaderValue::from_static(JD_ORIGIN));
+        headers.insert(REFERER, HeaderValue::from_static(JD_REFERER));
+
+        // Firefox-shaped fetch metadata. Without these the request is an
+        // XHR-less POST from a non-browser process, which is exactly the
+        // shape the WAF rule was written to stop.
+        headers.insert("Sec-Fetch-Dest", HeaderValue::from_static("empty"));
+        headers.insert("Sec-Fetch-Mode", HeaderValue::from_static("cors"));
+        headers.insert("Sec-Fetch-Site", HeaderValue::from_static("same-site"));
+        headers.insert("Sec-GPC", HeaderValue::from_static("1"));
+        headers.insert("DNT", HeaderValue::from_static("1"));
+        headers.insert("Priority", HeaderValue::from_static("u=0"));
+
         headers.insert(
             "X-jd-param-app-platform",
             HeaderValue::from_static("web"),
@@ -209,13 +356,12 @@ impl JakdojadeClient {
             "X-jd-param-app-version",
             HeaderValue::from_static("1.0.0"),
         );
-        headers.insert("X-jd-param-locale", HeaderValue::from_static("en"));
+        headers.insert("X-jd-param-locale", HeaderValue::from_static("pl"));
         headers.insert("X-jd-security-version", HeaderValue::from_static("4"));
         headers.insert(
             "X-jd-ticket-system-version",
             HeaderValue::from_static("28"),
         );
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         if let Ok(v) = HeaderValue::from_str(device_id) {
             headers.insert("X-jd-param-user-device-id", v);
         }
@@ -223,6 +369,25 @@ impl JakdojadeClient {
             headers.insert("X-jd-timestamp", v);
         }
         headers
+    }
+
+    /// Wipe the anonymous profile and mint a new device id. Used when the WAF
+    /// has decided this particular device is not welcome any more.
+    fn reset_identity(&mut self) -> Result<()> {
+        self.config.profile_login.clear();
+        self.config.password_hash.clear();
+        self.config.device_id = format!("device-web-{}", Uuid::new_v4());
+        save_config(&self.config)?;
+        Ok(())
+    }
+
+    /// Drop the credentials but keep the device id, so the next registration
+    /// lands on the same device. Used when auth forgot the profile.
+    fn clear_profile(&mut self) -> Result<()> {
+        self.config.profile_login.clear();
+        self.config.password_hash.clear();
+        save_config(&self.config)?;
+        Ok(())
     }
 
     pub async fn register_anonymous(&mut self) -> Result<()> {
@@ -243,8 +408,19 @@ impl JakdojadeClient {
             .await?;
 
         if !res.status().is_success() {
+            let status = res.status();
+            let ray = cf_ray(&res);
             let body = res.text().await.unwrap_or_default();
-            anyhow::bail!("Jakdojade registration failed: {}", body);
+            log::error!(
+                "Jakdojade registration HTTP {} ray={} body: {}",
+                status,
+                ray.as_deref().unwrap_or("-"),
+                truncate(&body, 2000)
+            );
+            anyhow::bail!(
+                "Rejestracja urządzenia: {}",
+                describe_failure(status, ray.as_deref(), &body)
+            );
         }
 
         let json: serde_json::Value = res.json().await?;
@@ -260,15 +436,46 @@ impl JakdojadeClient {
         Ok(())
     }
 
+    async fn post_route_once(
+        &self,
+        endpoint: &str,
+        body_str: &str,
+    ) -> Result<reqwest::Response> {
+        let timestamp = chrono::Utc::now().timestamp().to_string();
+        let signature = generate_signature(
+            endpoint,
+            Some(body_str),
+            None,
+            &self.config.profile_login,
+            &self.config.password_hash,
+            &timestamp,
+        );
+
+        let mut headers = Self::build_base_headers(&self.config.device_id, &timestamp);
+        headers.insert(
+            "X-jd-param-profile-login",
+            HeaderValue::from_str(&self.config.profile_login)?,
+        );
+        headers.insert("X-jd-sign", HeaderValue::from_str(&signature)?);
+
+        let res = self
+            .http
+            .post(format!("https://api.jakdojade.pl{}", endpoint))
+            .headers(headers)
+            .body(body_str.to_string())
+            .send()
+            .await?;
+
+        Ok(res)
+    }
+
     pub async fn find_route(
         &mut self,
         target_arrival_iso: &str, // e.g. "2026-09-02T08:00:00.000Z"
     ) -> Result<ParsedRouteResult> {
         self.register_anonymous().await?;
 
-        let timestamp = chrono::Utc::now().timestamp().to_string();
         let endpoint = "/api/jd/v3/routes";
-        let url = format!("https://api.jakdojade.pl{}", endpoint);
 
         let avoid_lines_vec: Vec<String> = self
             .config
@@ -350,33 +557,55 @@ impl JakdojadeClient {
 
 
         let body_str = serde_json::to_string(&payload)?;
-        let signature = generate_signature(
-            endpoint,
-            Some(&body_str),
-            None,
-            &self.config.profile_login,
-            &self.config.password_hash,
-            &timestamp,
-        );
 
-        let mut headers = Self::build_base_headers(&self.config.device_id, &timestamp);
-        headers.insert(
-            "X-jd-param-profile-login",
-            HeaderValue::from_str(&self.config.profile_login)?,
-        );
-        headers.insert("X-jd-sign", HeaderValue::from_str(&signature)?);
+        let mut res = self.post_route_once(endpoint, &body_str).await?;
 
-        let res = self
-            .http
-            .post(&url)
-            .headers(headers)
-            .body(body_str)
-            .send()
-            .await?;
+        // Two recoverable failures, one retry each:
+        //   403 + HTML  -> Cloudflare refused the request outright
+        //   401         -> the stored anonymous profile is no longer known
+        // The 401 path is rate limited by the server (too many anonymous
+        // registrations from one IP start coming back as AUTH_UNKNOWN_USER),
+        // so it is attempted once per process, never once per refresh.
+        for attempt in 0..2 {
+            let waf = is_waf_block(&res);
+            let unauth = res.status() == reqwest::StatusCode::UNAUTHORIZED;
+            if attempt == 1 || !(waf || unauth) {
+                break;
+            }
+            if unauth && AUTH_RETRY_SPENT.swap(true, Ordering::SeqCst) {
+                break;
+            }
+
+            let status = res.status();
+            let ray = cf_ray(&res);
+            let body = res.text().await.unwrap_or_default();
+            log::warn!(
+                "Jakdojade {} (ray {}) — rotating anonymous identity: {}",
+                status,
+                ray.as_deref().unwrap_or("-"),
+                truncate(body.trim(), 200)
+            );
+
+            if waf {
+                self.reset_identity()?;
+            } else {
+                self.clear_profile()?;
+            }
+            self.register_anonymous().await?;
+            res = self.post_route_once(endpoint, &body_str).await?;
+        }
 
         if !res.status().is_success() {
-            let err_text = res.text().await.unwrap_or_default();
-            anyhow::bail!("Jakdojade route search error: {}", err_text);
+            let status = res.status();
+            let ray = cf_ray(&res);
+            let body = res.text().await.unwrap_or_default();
+            log::error!(
+                "Jakdojade route search HTTP {} ray={} body: {}",
+                status,
+                ray.as_deref().unwrap_or("-"),
+                truncate(&body, 2000)
+            );
+            anyhow::bail!("{}", describe_failure(status, ray.as_deref(), &body));
         }
 
         let json: serde_json::Value = res.json().await?;
@@ -409,26 +638,6 @@ impl JakdojadeClient {
             .as_str()
             .or_else(|| last_part["targetArrival"].as_str())
             .unwrap_or("");
-
-        let format_time = |raw: &str| -> String {
-            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
-                let local_dt: chrono::DateTime<chrono::Local> = dt.into();
-                return local_dt.format("%H:%M").to_string();
-            }
-            if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.fZ")
-                .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S"))
-            {
-                return ndt.format("%H:%M").to_string();
-            }
-            if raw.contains('T') {
-                if let Some(t_part) = raw.split('T').nth(1) {
-                    if t_part.len() >= 5 {
-                        return t_part[0..5].to_string();
-                    }
-                }
-            }
-            raw.to_string()
-        };
 
         let departure_time = format_time(dep_time_raw);
         let arrival_time = format_time(arr_time_raw);
@@ -475,15 +684,9 @@ impl JakdojadeClient {
 
 
         // Calculate total minutes
-        let total_minutes = if let (Ok(dep_dt), Ok(arr_dt)) = (
-            chrono::NaiveDateTime::parse_from_str(dep_time_raw, "%Y-%m-%dT%H:%M:%S%.fZ")
-                .or_else(|_| chrono::NaiveDateTime::parse_from_str(dep_time_raw, "%Y-%m-%dT%H:%M:%S")),
-            chrono::NaiveDateTime::parse_from_str(arr_time_raw, "%Y-%m-%dT%H:%M:%S%.fZ")
-                .or_else(|_| chrono::NaiveDateTime::parse_from_str(arr_time_raw, "%Y-%m-%dT%H:%M:%S")),
-        ) {
-            (arr_dt - dep_dt).num_minutes() as i32
-        } else {
-            0
+        let total_minutes = match (parse_jd_time(dep_time_raw), parse_jd_time(arr_time_raw)) {
+            (Some(dep), Some(arr)) => (arr - dep).num_minutes().max(0) as i32,
+            _ => 0,
         };
 
         Ok(ParsedRouteResult {

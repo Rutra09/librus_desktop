@@ -1,6 +1,6 @@
 import { Theme } from "style.slint";
 import { Button, ButtonKind, Modal, Icon } from "kit.slint";
-import { IconSet } from "@lucide";
+import { IconSet, Icon as LucideIcon } from "@lucide";
 import { Sidebar } from "sidebar.slint";
 import { LoginView } from "login.slint";
 import { DashboardView, DashboardGrade, DashboardHomework, DashboardAnnouncement, DashboardLesson } from "dashboard.slint";
@@ -9,14 +9,19 @@ import { GradesView, UISubjectGrades, UIGrade } from "grades.slint";
 import { AnnouncementsView, UIAnnouncement } from "announcements.slint";
 import { AttendanceView, UIAttendance, UIAttendanceSubject } from "attendance.slint";
 
-import { MessagesView, UIMessage } from "messages.slint";
+import { MessagesView, UIMessage, UIAttachment } from "messages.slint";
 import { HomeworkView, UIHomework } from "homework.slint";
 import { EventsView, UIEvent } from "events.slint";
 import { SettingsView } from "settings.slint";
+import { TitleBar } from "titlebar.slint";
 
 export component MainWindow inherits Window {
     title: "Librus Desktop";
     icon: @image-url("../icon.png");
+
+    // The caption is drawn by `titlebar.slint`; `src/platform.rs` answers the
+    // Win32 hit-test so dragging and edge resizing stay native.
+    no-frame: true;
 
     background: Theme.bg-gradient;
 
@@ -24,6 +29,14 @@ export component MainWindow inherits Window {
     in-out property <string> login-error;
     in-out property <bool> is-logging-in: false;
     in-out property <bool> has-synergia-credentials: false;
+
+    // Shell state
+    in-out property <bool> is-maximized: false;
+    in-out property <string> window-subtitle: "";
+    in-out property <int> unread-count: 0;
+    callback window-minimize();
+    callback window-maximize();
+    callback window-close();
 
     // Data properties for various views
     in-out property <string> user-name: "...";
@@ -98,8 +111,15 @@ export component MainWindow inherits Window {
     in-out property <[UIMessage]> messages-list;
     in-out property <string> selected-message-body: "";
     in-out property <bool> showing-details: false;
+    in-out property <bool> messages-loading: false;
+    in-out property <string> messages-error: "";
+    in-out property <[UIAttachment]> message-attachments;
+    in-out property <string> download-status: "";
     callback request-messages();
     callback request-message-details(int);
+    callback retry-messages();
+    callback download-attachment(string, string, string);
+    callback open-downloads-folder();
 
     // Homework properties
     in-out property <[UIHomework]> homework-list;
@@ -128,13 +148,26 @@ export component MainWindow inherits Window {
 
     callback add-simulated-grade(int, string, float);
 
-    HorizontalLayout {
+    VerticalLayout {
         spacing: 0px;
         padding: 0px;
 
+        TitleBar {
+            title: "Librus Desktop";
+            subtitle: root.window-subtitle;
+            is-maximized: root.is-maximized;
+            unread: root.unread-count;
+            minimize => { root.window-minimize(); }
+            maximize => { root.window-maximize(); }
+            close => { root.window-close(); }
+        }
+
+        HorizontalLayout {
+            spacing: 0px;
+            padding: 0px;
+
         if active-page != 0 : Sidebar {
             active-page: active-page;
-            user-name: user-name;
             lucky-number: lucky-number;
             jd-enabled: jd-enabled;
             jd-leave-time: jd-leave-time;
@@ -205,14 +238,21 @@ export component MainWindow inherits Window {
 
             if active-page == 6 : MessagesView {
                 messages: messages-list;
-                needs-credentials: !has-synergia-credentials;
+                loading: messages-loading;
+                error: messages-error;
                 selected-message-body: selected-message-body;
                 showing-details: showing-details;
-                submit-credentials(username, password) => {
-                    root.submit-synergia-credentials(username, password);
-                }
+                attachments: message-attachments;
+                download-status: download-status;
+                retry => { root.retry-messages(); }
                 request-message-details(id) => {
                     root.request-message-details(id);
+                }
+                download-attachment(id, message, name) => {
+                    root.download-attachment(id, message, name);
+                }
+                open-downloads-folder => {
+                    root.open-downloads-folder();
                 }
                 close-details() => {
                     root.showing-details = false;
@@ -338,6 +378,235 @@ export component MainWindow inherits Window {
                         enabled: !root.is-updating;
                         clicked => { root.request-install-update(); }
                     }
+                }
+            }
+        }
+        }
+    }
+}
+
+// ── Tray flyout ─────────────────────────────────────────────────────────────
+// Lives in this file because Slint only emits Rust bindings for components of
+// the compiled root; a second Window in an imported file is not reachable from
+// `include_modules!()`.
+
+component FlyoutButton inherits Rectangle {
+    in property <string> label;
+    in property <LucideIcon> icon;
+    in property <bool> primary: false;
+    callback clicked;
+
+    height: 32px;
+    border-radius: Theme.radius;
+    background: root.primary
+        ? (ta.pressed ? Theme.accent.mix(black, 0.16) : ta.has-hover ? Theme.accent.mix(white, 0.12) : Theme.accent)
+        : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Theme.motion-fast; }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+
+        Icon {
+            icon: root.icon;
+            size: 13px;
+            tint: root.primary ? #ffffff : Theme.text-2;
+            weight: 1.75;
+        }
+        Text {
+            text: root.label;
+            font-size: Theme.text-small;
+            font-weight: 600;
+            color: root.primary ? #ffffff : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component TrayPopup inherits Window {
+    title: "Librus";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.bg;
+
+    width: 348px;
+    height: 202px;
+
+    in property <string> departure: "";
+    in property <string> countdown: "";
+    in property <string> lines: "";
+    in property <string> duration: "";
+    in property <string> lesson: "";
+    in property <int> unread: 0;
+    in property <string> status: "";
+
+    callback open-app();
+    callback refresh();
+    callback quit();
+
+    Rectangle {
+        background: Theme.bg-gradient;
+        border-width: 1px;
+        border-color: Theme.hairline-strong;
+
+        VerticalLayout {
+            padding: Theme.space-3;
+            spacing: Theme.space-2;
+
+            // ── Header ──────────────────────────────────────────────────────
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                height: 18px;
+
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 5px;
+                    background: @linear-gradient(145deg, #3d9bff 0%, #0a84ff 55%, #0066d6 100%);
+
+                    Text {
+                        text: "L";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: #ffffff;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                }
+
+                Text {
+                    text: "Librus";
+                    font-size: Theme.text-body;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if root.unread > 0 : Rectangle {
+                    height: 18px;
+                    width: badge-label.preferred-width + 14px;
+                    border-radius: 9px;
+                    background: Theme.accent;
+
+                    badge-label := Text {
+                        x: 7px;
+                        y: (parent.height - self.height) / 2;
+                        text: "\{root.unread} nowe";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: #ffffff;
+                    }
+                }
+            }
+
+            // ── Next bus ────────────────────────────────────────────────────
+            Rectangle {
+                border-radius: Theme.radius-lg;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.hairline;
+
+                VerticalLayout {
+                    padding: Theme.space-3;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        height: 18px;
+
+                        Icon {
+                            icon: IconSet.Bus;
+                            size: 15px;
+                            tint: Theme.accent-text;
+                            weight: 1.9;
+                            y: 1px;
+                        }
+
+                        Text {
+                            text: root.departure == "" ? "Brak trasy" : "Wyjście " + root.departure;
+                            font-size: Theme.text-body;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        if root.countdown != "" : Text {
+                            text: root.countdown;
+                            font-size: Theme.text-body;
+                            font-weight: 700;
+                            color: root.countdown == "teraz" ? Theme.warning : Theme.success;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Text {
+                        text: root.status != ""
+                            ? root.status
+                            : root.lines + (root.duration != "" ? "  ·  " + root.duration : "");
+                        font-size: Theme.text-caption;
+                        color: Theme.text-3;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // ── Next lesson ─────────────────────────────────────────────────
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                padding-left: 2px;
+                height: 16px;
+
+                Text {
+                    text: "Lekcja";
+                    font-size: Theme.text-caption;
+                    color: Theme.text-4;
+                    width: 42px;
+                }
+                Text {
+                    text: root.lesson == "" ? "—" : root.lesson;
+                    font-size: Theme.text-caption;
+                    color: Theme.text-2;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; min-height: 4px; }
+
+            Rectangle { height: 1px; background: Theme.hairline; }
+
+            // ── Actions ─────────────────────────────────────────────────────
+            HorizontalLayout {
+                spacing: Theme.space-1;
+
+                FlyoutButton {
+                    label: "Otwórz";
+                    icon: IconSet.SquareArrowOutUpRight;
+                    primary: true;
+                    horizontal-stretch: 1;
+                    clicked => { root.open-app(); }
+                }
+                FlyoutButton {
+                    label: "Odśwież";
+                    icon: IconSet.RefreshCw;
+                    horizontal-stretch: 1;
+                    clicked => { root.refresh(); }
+                }
+                FlyoutButton {
+                    label: "Zakończ";
+                    icon: IconSet.Power;
+                    horizontal-stretch: 1;
+                    clicked => { root.quit(); }
                 }
             }
         }

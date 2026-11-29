@@ -52,7 +52,6 @@ component NavItem inherits Rectangle {
 
 export component Sidebar inherits Rectangle {
     in property <int> active-page;
-    in property <string> user-name;
     in property <string> lucky-number;
 
     // Jakdojade properties
@@ -86,51 +85,6 @@ export component Sidebar inherits Rectangle {
         padding-top: Theme.space-4;
         padding-bottom: Theme.space-3;
         spacing: Theme.space-2;
-
-        // ── Brand ────────────────────────────────────────────────────────────
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: start;
-            height: 34px;
-            padding-left: 4px;
-
-            Rectangle {
-                width: 26px;
-                height: 26px;
-                border-radius: Theme.radius;
-                background: Theme.accent-soft;
-                y: (parent.height - self.height) / 2;
-
-                Icon {
-                    icon: IconSet.BookOpen;
-                    size: 15px;
-                    tint: Theme.accent-text;
-                    weight: 1.75;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                }
-            }
-
-            VerticalLayout {
-                spacing: 0px;
-                alignment: center;
-
-                Text {
-                    text: "Librus";
-                    font-size: Theme.text-body-lg;
-                    font-weight: 600;
-                    color: Theme.text;
-                }
-                Text {
-                    text: root.user-name;
-                    font-size: Theme.text-caption;
-                    color: Theme.text-3;
-                    overflow: elide;
-                }
-            }
-        }
-
-        Rectangle { height: Theme.space-3; }
 
         // ── Navigation ───────────────────────────────────────────────────────
         NavItem {

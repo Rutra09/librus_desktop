@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Button, ButtonKind, TextField, Card, Divider, PageBody, PageHeader, EmptyState } from "kit.slint";
+import { Icon, Button, ButtonKind, Card, Divider, PageBody, PageHeader, EmptyState } from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIMessage {
@@ -10,6 +10,13 @@ export struct UIMessage {
     date: string,
     read: bool,
     has-attachments: bool,
+}
+
+export struct UIAttachment {
+    id: string,
+    message-id: string,
+    name: string,
+    size: string,
 }
 
 // ── List row ────────────────────────────────────────────────────────────────
@@ -94,21 +101,86 @@ component MessageRow inherits Rectangle {
     }
 }
 
+// ── Attachment row ──────────────────────────────────────────────────────────
+
+component AttachmentRow inherits Rectangle {
+    in property <UIAttachment> attachment;
+    callback download();
+
+    height: 40px;
+    border-radius: Theme.radius-sm;
+    // The row itself is not clickable — only the Pobierz button is — so it
+    // stays flat and lets the button own the hit area.
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-2;
+
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: Theme.radius-sm;
+            background: Theme.accent-soft;
+            y: (parent.height - self.height) / 2;
+
+            Icon {
+                icon: IconSet.FileDown;
+                size: 13px;
+                tint: Theme.accent-text;
+                weight: 1.75;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 1px;
+            vertical-stretch: 1;
+            alignment: center;
+
+            Text {
+                text: root.attachment.name;
+                font-size: Theme.text-small;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.attachment.size;
+                font-size: Theme.text-caption;
+                color: Theme.text-4;
+            }
+        }
+
+        Button {
+            label: "Pobierz";
+            kind: ButtonKind.ghost;
+            small: true;
+            width: 84px;
+            clicked => { root.download(); }
+        }
+    }
+}
+
 // ── View ────────────────────────────────────────────────────────────────────
 
 export component MessagesView inherits Rectangle {
     in property <[UIMessage]> messages: [];
-    in property <bool> needs-credentials: false;
+    in property <bool> loading: false;
+    in property <string> error: "";
     in property <string> selected-message-body: "";
     in property <bool> showing-details: false;
+    in property <[UIAttachment]> attachments: [];
+    in property <string> download-status: "";
 
     callback back();
-    callback submit-credentials(string, string);
+    callback retry();
     callback request-message-details(int);
     callback close-details();
+    callback download-attachment(string, string, string);
+    callback open-downloads-folder();
 
-    property <string> username: "";
-    property <string> password: "";
     property <int> selected-index: -1;
     property <bool> has-selection: root.selected-index >= 0 && root.selected-index < root.messages.length;
     property <string> sel-subject: root.has-selection ? root.messages[root.selected-index].subject : "";
@@ -116,13 +188,15 @@ export component MessagesView inherits Rectangle {
 
     background: Theme.bg-gradient;
 
-    // ── Credentials gate ─────────────────────────────────────────────────────
-    if root.needs-credentials : VerticalLayout {
+    // ── Error state ──────────────────────────────────────────────────────────
+    // The handshake is automatic now; when it fails the fix is a retry, not a
+    // form asking for credentials the app already has.
+    if root.error != "" : VerticalLayout {
         alignment: center;
         padding: Theme.space-8;
 
         Card {
-            width: 380px;
+            width: 400px;
 
             VerticalLayout {
                 padding: Theme.space-6;
@@ -132,11 +206,11 @@ export component MessagesView inherits Rectangle {
                     width: 38px;
                     height: 38px;
                     border-radius: Theme.radius-lg;
-                    background: Theme.accent-soft;
+                    background: Theme.danger.with-alpha(0.14);
                     Icon {
-                        icon: IconSet.Mail;
+                        icon: IconSet.MailWarning;
                         size: 18px;
-                        tint: Theme.accent-text;
+                        tint: Theme.danger;
                         weight: 1.75;
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
@@ -146,49 +220,54 @@ export component MessagesView inherits Rectangle {
                 VerticalLayout {
                     spacing: 2px;
                     Text {
-                        text: "Wiadomości";
+                        text: "Nie udało się wczytać wiadomości";
                         font-size: Theme.text-title;
                         font-weight: 600;
                         color: Theme.text;
                     }
                     Text {
-                        text: "Podaj dane logowania Synergia, aby zobaczyć wiadomości.";
+                        text: root.error;
                         font-size: Theme.text-small;
                         color: Theme.text-3;
                         wrap: word-wrap;
                     }
                 }
 
-                TextField {
-                    label: "Login Synergia";
-                    placeholder: "np. 1234567u";
-                    edited(v) => { root.username = v; }
-                }
-                TextField {
-                    label: "Hasło";
-                    placeholder: "••••••••";
-                    password: true;
-                    edited(v) => { root.password = v; }
-                    accepted => {
-                        if root.username != "" && root.password != "" {
-                            root.submit-credentials(root.username, root.password);
-                        }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Button {
+                        label: "Spróbuj ponownie";
+                        kind: ButtonKind.primary;
+                        with-icon: true;
+                        icon: IconSet.RefreshCw;
+                        horizontal-stretch: 1;
+                        clicked => { root.retry(); }
                     }
-                }
-
-                Button {
-                    label: "Zapisz i wczytaj";
-                    kind: ButtonKind.primary;
-                    large: true;
-                    enabled: root.username != "" && root.password != "";
-                    clicked => { root.submit-credentials(root.username, root.password); }
                 }
             }
         }
     }
 
+    // ── Loading state ────────────────────────────────────────────────────────
+    if root.error == "" && root.loading && root.messages.length == 0 : VerticalLayout {
+        alignment: center;
+        spacing: Theme.space-3;
+        Text {
+            text: "Łączenie z wiadomościami…";
+            font-size: Theme.text-body;
+            color: Theme.text-3;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Sesja Synergia zakłada się automatycznie.";
+            font-size: Theme.text-caption;
+            color: Theme.text-4;
+            horizontal-alignment: center;
+        }
+    }
+
     // ── Two-pane ─────────────────────────────────────────────────────────────
-    if !root.needs-credentials : VerticalLayout {
+    if root.error == "" && !(root.loading && root.messages.length == 0) : VerticalLayout {
         PageBody {
             PageHeader {
                 title: "Wiadomości";
@@ -290,6 +369,55 @@ export component MessagesView inherits Rectangle {
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                             }
+                        }
+
+                        // ── Attachments ─────────────────────────────────────
+                        if root.attachments.length > 0 : VerticalLayout {
+                            spacing: 2px;
+
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                padding-left: 2px;
+                                padding-right: 2px;
+
+                                Icon {
+                                    icon: IconSet.Paperclip;
+                                    size: 12px;
+                                    tint: Theme.text-3;
+                                    y: 1px;
+                                }
+                                Text {
+                                    text: root.attachments.length == 1
+                                        ? "1 załącznik"
+                                        : root.attachments.length + " załączniki";
+                                    font-size: Theme.text-caption;
+                                    font-weight: 600;
+                                    color: Theme.text-3;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    label: "Folder Pobrane";
+                                    kind: ButtonKind.ghost;
+                                    small: true;
+                                    with-icon: true;
+                                    icon: IconSet.FolderOpen;
+                                    clicked => { root.open-downloads-folder(); }
+                                }
+                            }
+
+                            for att in root.attachments : AttachmentRow {
+                                attachment: att;
+                                download => {
+                                    root.download-attachment(att.id, att.message-id, att.name);
+                                }
+                            }
+                        }
+
+                        if root.download-status != "" : Text {
+                            text: root.download-status;
+                            font-size: Theme.text-caption;
+                            color: Theme.success;
                         }
                     }
                     }
