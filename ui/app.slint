@@ -1,5 +1,5 @@
 import { Theme } from "style.slint";
-import { Button, ButtonKind, Modal, Icon } from "kit.slint";
+import { Button, ButtonKind, Modal, Icon, SelectableText} from "kit.slint";
 import { IconSet, Icon as LucideIcon } from "@lucide";
 import { Sidebar } from "sidebar.slint";
 import { LoginView } from "login.slint";
@@ -341,13 +341,13 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         spacing: 2px;
                         horizontal-stretch: 1;
-                        Text {
+                        SelectableText {
                             text: "Dostępna aktualizacja";
                             font-size: Theme.text-title;
                             font-weight: 600;
                             color: Theme.text;
                         }
-                        Text {
+                        SelectableText {
                             text: "Wersja " + root.update-version;
                             font-size: Theme.text-small;
                             color: Theme.text-3;
@@ -355,7 +355,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                Text {
+                SelectableText {
                     text: root.update-status;
                     font-size: Theme.text-small;
                     color: Theme.text-2;
@@ -413,7 +413,7 @@ component FlyoutButton inherits Rectangle {
             tint: root.primary ? #ffffff : Theme.text-2;
             weight: 1.75;
         }
-        Text {
+        SelectableText {
             text: root.label;
             font-size: Theme.text-small;
             font-weight: 600;
@@ -469,7 +469,7 @@ export component TrayPopup inherits Window {
                     border-radius: 5px;
                     background: @linear-gradient(145deg, #3d9bff 0%, #0a84ff 55%, #0066d6 100%);
 
-                    Text {
+                    SelectableText {
                         text: "L";
                         font-size: 10px;
                         font-weight: 700;
@@ -481,7 +481,7 @@ export component TrayPopup inherits Window {
                     }
                 }
 
-                Text {
+                SelectableText {
                     text: "Librus";
                     font-size: Theme.text-body;
                     font-weight: 600;
@@ -497,7 +497,7 @@ export component TrayPopup inherits Window {
                     border-radius: 9px;
                     background: Theme.accent;
 
-                    badge-label := Text {
+                    badge-label := SelectableText {
                         x: 7px;
                         y: (parent.height - self.height) / 2;
                         text: "\{root.unread} nowe";
@@ -531,7 +531,7 @@ export component TrayPopup inherits Window {
                             y: 1px;
                         }
 
-                        Text {
+                        SelectableText {
                             text: root.departure == "" ? "Brak trasy" : "Wyjście " + root.departure;
                             font-size: Theme.text-body;
                             font-weight: 600;
@@ -540,7 +540,7 @@ export component TrayPopup inherits Window {
                             horizontal-stretch: 1;
                         }
 
-                        if root.countdown != "" : Text {
+                        if root.countdown != "" : SelectableText {
                             text: root.countdown;
                             font-size: Theme.text-body;
                             font-weight: 700;
@@ -566,7 +566,7 @@ export component TrayPopup inherits Window {
                 padding-left: 2px;
                 height: 16px;
 
-                Text {
+                SelectableText {
                     text: "Lekcja";
                     font-size: Theme.text-caption;
                     color: Theme.text-4;

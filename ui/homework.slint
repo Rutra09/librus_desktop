@@ -1,6 +1,6 @@
 import { Theme } from "style.slint";
 import { ScrollView } from "std-widgets.slint";
-import { Icon, Card, Badge, PageBody, PageHeader, EmptyState } from "kit.slint";
+import { Icon, Card, Badge, PageBody, PageHeader, EmptyState, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIHomework {
@@ -23,7 +23,7 @@ component HomeworkRow {
             spacing: Theme.space-2;
             alignment: start;
 
-            Text {
+            SelectableText {
                 text: root.homework.subject;
                 font-size: Theme.text-body-lg;
                 font-weight: 600;
@@ -38,7 +38,7 @@ component HomeworkRow {
 
             Rectangle { horizontal-stretch: 1; }
 
-            Text {
+            SelectableText {
                 text: root.homework.date;
                 font-size: Theme.text-caption;
                 font-weight: 600;
@@ -47,14 +47,14 @@ component HomeworkRow {
             }
         }
 
-        Text {
+        SelectableText {
             text: root.homework.content;
             font-size: Theme.text-body;
             color: Theme.text-2;
             wrap: word-wrap;
         }
 
-        if root.homework.author != "" : Text {
+        if root.homework.author != "" : SelectableText {
             text: "Dodał(a): " + root.homework.author;
             font-size: Theme.text-caption;
             color: Theme.text-4;

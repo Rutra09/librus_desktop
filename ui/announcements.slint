@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Card, Divider, PageBody, PageHeader, EmptyState } from "kit.slint";
+import { Icon, Card, Divider, PageBody, PageHeader, EmptyState, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIAnnouncement {
@@ -41,14 +41,14 @@ component NoticeRow {
                 spacing: 2px;
                 horizontal-stretch: 1;
 
-                Text {
+                SelectableText {
                     text: root.item.subject;
                     font-size: Theme.text-body-lg;
                     font-weight: 600;
                     color: Theme.text;
                     wrap: word-wrap;
                 }
-                Text {
+                SelectableText {
                     text: root.item.date + (root.item.author != "" ? "  ·  " + root.item.author : "");
                     font-size: Theme.text-caption;
                     color: Theme.text-3;
@@ -56,7 +56,7 @@ component NoticeRow {
             }
         }
 
-        Text {
+        SelectableText {
             text: root.item.content;
             font-size: Theme.text-body;
             color: Theme.text-2;

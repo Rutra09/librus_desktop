@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Button, ButtonKind, Card, Divider, PageBody, PageHeader, EmptyState } from "kit.slint";
+import { Icon, Button, ButtonKind, Card, Divider, PageBody, PageHeader, EmptyState, SelectableText } from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIMessage {
@@ -146,7 +146,7 @@ component AttachmentRow inherits Rectangle {
                 color: Theme.text;
                 overflow: elide;
             }
-            Text {
+            SelectableText {
                 text: root.attachment.size;
                 font-size: Theme.text-caption;
                 color: Theme.text-4;
@@ -188,87 +188,103 @@ export component MessagesView inherits Rectangle {
 
     background: Theme.bg-gradient;
 
-    // ── Error state ──────────────────────────────────────────────────────────
-    // The handshake is automatic now; when it fails the fix is a retry, not a
-    // form asking for credentials the app already has.
-    if root.error != "" : VerticalLayout {
-        alignment: center;
-        padding: Theme.space-8;
+    // A conditional element shrink-wraps its child: `width: 100%` inside an
+    // `if` resolves against that wrapper, not against this view, so the whole
+    // page collapsed to ~360 px with the rest of the window blank. One plain
+    // layout owns the page instead and every state is a conditional child of
+    // it, which means each branch is stretched to the real window size.
+    VerticalLayout {
+        spacing: 0px;
+        width: 100%;
+        height: 100%;
 
-        Card {
-            width: 400px;
+        // ── Error state ──────────────────────────────────────────────────────
+        // The handshake is automatic now; when it fails the fix is a retry,
+        // not a form asking for credentials the app already has.
+        if root.error != "" : VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            padding: Theme.space-8;
 
-            VerticalLayout {
-                padding: Theme.space-6;
-                spacing: Theme.space-4;
-
-                Rectangle {
-                    width: 38px;
-                    height: 38px;
-                    border-radius: Theme.radius-lg;
-                    background: Theme.danger.with-alpha(0.14);
-                    Icon {
-                        icon: IconSet.MailWarning;
-                        size: 18px;
-                        tint: Theme.danger;
-                        weight: 1.75;
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                    }
-                }
+            Card {
+                width: 400px;
 
                 VerticalLayout {
-                    spacing: 2px;
-                    Text {
-                        text: "Nie udało się wczytać wiadomości";
-                        font-size: Theme.text-title;
-                        font-weight: 600;
-                        color: Theme.text;
-                    }
-                    Text {
-                        text: root.error;
-                        font-size: Theme.text-small;
-                        color: Theme.text-3;
-                        wrap: word-wrap;
-                    }
-                }
+                    padding: Theme.space-6;
+                    spacing: Theme.space-4;
 
-                HorizontalLayout {
-                    spacing: Theme.space-2;
-                    Button {
-                        label: "Spróbuj ponownie";
-                        kind: ButtonKind.primary;
-                        with-icon: true;
-                        icon: IconSet.RefreshCw;
-                        horizontal-stretch: 1;
-                        clicked => { root.retry(); }
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        border-radius: Theme.radius-lg;
+                        background: Theme.danger.with-alpha(0.14);
+                        Icon {
+                            icon: IconSet.MailWarning;
+                            size: 18px;
+                            tint: Theme.danger;
+                            weight: 1.75;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        SelectableText {
+                            text: "Nie udało się wczytać wiadomości";
+                            font-size: Theme.text-title;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        SelectableText {
+                            text: root.error;
+                            font-size: Theme.text-small;
+                            color: Theme.text-3;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        Button {
+                            label: "Spróbuj ponownie";
+                            kind: ButtonKind.primary;
+                            with-icon: true;
+                            icon: IconSet.RefreshCw;
+                            horizontal-stretch: 1;
+                            clicked => { root.retry(); }
+                        }
                     }
                 }
             }
         }
-    }
 
-    // ── Loading state ────────────────────────────────────────────────────────
-    if root.error == "" && root.loading && root.messages.length == 0 : VerticalLayout {
-        alignment: center;
-        spacing: Theme.space-3;
-        Text {
-            text: "Łączenie z wiadomościami…";
-            font-size: Theme.text-body;
-            color: Theme.text-3;
-            horizontal-alignment: center;
+        // ── Loading state ────────────────────────────────────────────────────
+        if root.error == "" && root.loading && root.messages.length == 0 : VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-3;
+            Text {
+                text: "Łączenie z wiadomościami…";
+                font-size: Theme.text-body;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Sesja Synergia zakłada się automatycznie.";
+                font-size: Theme.text-caption;
+                color: Theme.text-4;
+                horizontal-alignment: center;
+            }
         }
-        Text {
-            text: "Sesja Synergia zakłada się automatycznie.";
-            font-size: Theme.text-caption;
-            color: Theme.text-4;
-            horizontal-alignment: center;
-        }
-    }
 
-    // ── Two-pane ─────────────────────────────────────────────────────────────
-    if root.error == "" && !(root.loading && root.messages.length == 0) : VerticalLayout {
-        PageBody {
+        // ── Two-pane ─────────────────────────────────────────────────────────
+        if root.error == "" && !(root.loading && root.messages.length == 0) : PageBody {
+            vertical-stretch: 1;
+            // `PageBody` packs to the top by default; this page is a viewport,
+            // not a document, so the panes take the full height instead.
+            alignment: stretch;
+
             PageHeader {
                 title: "Wiadomości";
                 subtitle: root.messages.length == 1 ? "1 wiadomość" : root.messages.length + " wiadomości";
@@ -276,7 +292,8 @@ export component MessagesView inherits Rectangle {
 
             HorizontalLayout {
                 spacing: Theme.space-4;
-                min-height: 420px;
+                min-height: 300px;
+                vertical-stretch: 1;
 
                 // List
                 Card {
@@ -297,134 +314,146 @@ export component MessagesView inherits Rectangle {
                             }
                         }
 
-                        for msg[idx] in root.messages : MessageRow {
-                            message: msg;
-                            selected: root.selected-index == idx && root.showing-details;
-                            clicked => {
-                                root.selected-index = idx;
-                                root.request-message-details(msg.id);
+                        // 60 messages do not fit in a card. Without a viewport
+                        // the rows simply ran off the bottom of the window and
+                        // there was no way to reach the rest.
+                        ScrollView {
+                            vertical-stretch: 1;
+
+                            VerticalLayout {
+                                spacing: 0px;
+
+                                for msg[idx] in root.messages : MessageRow {
+                                    message: msg;
+                                    selected: root.selected-index == idx && root.showing-details;
+                                    clicked => {
+                                        root.selected-index = idx;
+                                        root.request-message-details(msg.id);
+                                    }
+                                }
                             }
                         }
-                        Rectangle { vertical-stretch: 1; }
                     }
                 }
 
                 // Detail
+                // `horizontal-stretch` is ignored on this child (the pane kept
+                // its 125 px preferred width and the rest of the row stayed
+                // empty), so the width is derived from the row instead.
                 Card {
-                    horizontal-stretch: 1;
+                    width: parent.width - 330px - Theme.space-4;
                     vertical-stretch: 1;
 
                     VerticalLayout {
-                    if !root.showing-details || !root.has-selection : VerticalLayout {
-                        vertical-stretch: 1;
-                        alignment: center;
-                        EmptyState {
-                            icon: IconSet.MailOpen;
-                            title: "Wybierz wiadomość";
-                            message: "Treść pojawi się tutaj.";
-                        }
-                    }
-
-                    if root.showing-details && root.has-selection : VerticalLayout {
-                        padding: Theme.space-5;
-                        spacing: Theme.space-3;
-
-                        HorizontalLayout {
-                            spacing: Theme.space-2;
-                            alignment: start;
-
-                            VerticalLayout {
-                                spacing: 2px;
-                                horizontal-stretch: 1;
-
-                                Text {
-                                    text: root.sel-subject;
-                                    font-size: Theme.text-title;
-                                    font-weight: 600;
-                                    color: Theme.text;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    text: root.sel-meta;
-                                    font-size: Theme.text-caption;
-                                    color: Theme.text-3;
-                                }
-                            }
-
-                            Button {
-                                label: "Zamknij";
-                                kind: ButtonKind.ghost;
-                                small: true;
-                                clicked => { root.close-details(); }
-                            }
-                        }
-
-                        Divider {}
-
-                        ScrollView {
+                        if !root.showing-details || !root.has-selection : VerticalLayout {
                             vertical-stretch: 1;
-                            Text {
-                                text: root.selected-message-body;
-                                font-size: Theme.text-body;
-                                color: Theme.text-2;
-                                wrap: word-wrap;
+                            alignment: center;
+                            EmptyState {
+                                icon: IconSet.MailOpen;
+                                title: "Wybierz wiadomość";
+                                message: "Treść pojawi się tutaj.";
                             }
                         }
 
-                        // ── Attachments ─────────────────────────────────────
-                        if root.attachments.length > 0 : VerticalLayout {
-                            spacing: 2px;
+                        if root.showing-details && root.has-selection : VerticalLayout {
+                            vertical-stretch: 1;
+                            padding: Theme.space-5;
+                            spacing: Theme.space-3;
 
                             HorizontalLayout {
                                 spacing: Theme.space-2;
-                                padding-left: 2px;
-                                padding-right: 2px;
 
-                                Icon {
-                                    icon: IconSet.Paperclip;
-                                    size: 12px;
-                                    tint: Theme.text-3;
-                                    y: 1px;
-                                }
-                                Text {
-                                    text: root.attachments.length == 1
-                                        ? "1 załącznik"
-                                        : root.attachments.length + " załączniki";
-                                    font-size: Theme.text-caption;
-                                    font-weight: 600;
-                                    color: Theme.text-3;
-                                    vertical-alignment: center;
+                                VerticalLayout {
+                                    spacing: 2px;
                                     horizontal-stretch: 1;
+
+                                    SelectableText {
+                                        text: root.sel-subject;
+                                        font-size: Theme.text-title;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                        wrap: word-wrap;
+                                    }
+                                    SelectableText {
+                                        text: root.sel-meta;
+                                        font-size: Theme.text-caption;
+                                        color: Theme.text-3;
+                                    }
                                 }
+
                                 Button {
-                                    label: "Folder Pobrane";
+                                    label: "Zamknij";
                                     kind: ButtonKind.ghost;
                                     small: true;
-                                    with-icon: true;
-                                    icon: IconSet.FolderOpen;
-                                    clicked => { root.open-downloads-folder(); }
+                                    clicked => { root.close-details(); }
                                 }
                             }
 
-                            for att in root.attachments : AttachmentRow {
-                                attachment: att;
-                                download => {
-                                    root.download-attachment(att.id, att.message-id, att.name);
+                            Divider {}
+
+                            ScrollView {
+                                vertical-stretch: 1;
+                                SelectableText {
+                                    text: root.selected-message-body;
+                                    font-size: Theme.text-body;
+                                    color: Theme.text-2;
+                                    wrap: word-wrap;
                                 }
                             }
-                        }
 
-                        if root.download-status != "" : Text {
-                            text: root.download-status;
-                            font-size: Theme.text-caption;
-                            color: Theme.success;
+                            // ── Attachments ─────────────────────────────────
+                            if root.attachments.length > 0 : VerticalLayout {
+                                spacing: 2px;
+
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    padding-left: 2px;
+                                    padding-right: 2px;
+
+                                    Icon {
+                                        icon: IconSet.Paperclip;
+                                        size: 12px;
+                                        tint: Theme.text-3;
+                                        y: 1px;
+                                    }
+                                    SelectableText {
+                                        text: root.attachments.length == 1
+                                            ? "1 załącznik"
+                                            : root.attachments.length + " załączniki";
+                                        font-size: Theme.text-caption;
+                                        font-weight: 600;
+                                        color: Theme.text-3;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Button {
+                                        label: "Folder Pobrane";
+                                        kind: ButtonKind.ghost;
+                                        small: true;
+                                        with-icon: true;
+                                        icon: IconSet.FolderOpen;
+                                        clicked => { root.open-downloads-folder(); }
+                                    }
+                                }
+
+                                for att in root.attachments : AttachmentRow {
+                                    attachment: att;
+                                    download => {
+                                        root.download-attachment(att.id, att.message-id, att.name);
+                                    }
+                                }
+                            }
+
+                            if root.download-status != "" : SelectableText {
+                                text: root.download-status;
+                                font-size: Theme.text-caption;
+                                color: Theme.success;
+                            }
                         }
-                    }
                     }
                 }
-            }
 
-            Rectangle { vertical-stretch: 1; min-height: 0px; }
+            }
         }
     }
 }

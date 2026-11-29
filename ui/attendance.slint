@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Card, CardTitle, Divider, PageBody, PageHeader, Segmented, Meter, EmptyState } from "kit.slint";
+import { Icon, Card, CardTitle, Divider, PageBody, PageHeader, Segmented, Meter, EmptyState, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIAttendance {
@@ -50,7 +50,7 @@ component AttendanceRow inherits Rectangle {
             border-color: root.attendance.color.with-alpha(0.35);
             y: (parent.height - self.height) / 2;
 
-            Text {
+            SelectableText {
                 text: root.attendance.symbol;
                 color: root.attendance.color;
                 font-size: Theme.text-caption;
@@ -83,13 +83,13 @@ component AttendanceRow inherits Rectangle {
         VerticalLayout {
             spacing: 1px;
             alignment: center;
-            Text {
+            SelectableText {
                 text: root.attendance.date;
                 font-size: Theme.text-caption;
                 color: Theme.text-3;
                 horizontal-alignment: right;
             }
-            Text {
+            SelectableText {
                 text: "lekcja " + root.attendance.lesson_no;
                 font-size: Theme.text-caption;
                 color: Theme.text-4;
@@ -110,7 +110,7 @@ component StatHeader {
     width: root.wide ? 0px : 46px;
     horizontal-stretch: root.wide ? 1 : 0;
 
-    Text {
+    SelectableText {
         text: root.label;
         font-size: Theme.text-caption;
         font-weight: 600;
@@ -155,7 +155,7 @@ component StatRow {
                 width: 96px;
                 spacing: 3px;
                 alignment: center;
-                Text {
+                SelectableText {
                     text: root.subject.frequency;
                     font-size: Theme.text-small;
                     font-weight: 600;
@@ -169,7 +169,7 @@ component StatRow {
                 }
             }
 
-            Text {
+            SelectableText {
                 text: root.subject.presence_count;
                 width: 40px;
                 font-size: Theme.text-small;
@@ -177,7 +177,7 @@ component StatRow {
                 horizontal-alignment: right;
                 vertical-alignment: center;
             }
-            Text {
+            SelectableText {
                 text: root.subject.absence_unexcused_count;
                 width: 40px;
                 font-size: Theme.text-small;
@@ -185,7 +185,7 @@ component StatRow {
                 horizontal-alignment: right;
                 vertical-alignment: center;
             }
-            Text {
+            SelectableText {
                 text: root.subject.absence_excused_count;
                 width: 40px;
                 font-size: Theme.text-small;
@@ -193,7 +193,7 @@ component StatRow {
                 horizontal-alignment: right;
                 vertical-alignment: center;
             }
-            Text {
+            SelectableText {
                 text: root.subject.late_count;
                 width: 40px;
                 font-size: Theme.text-small;
@@ -248,13 +248,13 @@ export component AttendanceView inherits Rectangle {
                         spacing: 0px;
                         alignment: center;
                         Rectangle { vertical-stretch: 1; }
-                        Text {
+                        SelectableText {
                             text: "Frekwencja ogółem";
                             font-size: Theme.text-caption;
                             font-weight: 600;
                             color: Theme.text-3;
                         }
-                        Text {
+                        SelectableText {
                             text: root.frequency_str;
                             font-size: Theme.text-large;
                             font-weight: 600;
@@ -272,13 +272,13 @@ export component AttendanceView inherits Rectangle {
                         spacing: 0px;
                         alignment: center;
                         Rectangle { vertical-stretch: 1; }
-                        Text {
+                        SelectableText {
                             text: "Przedmioty";
                             font-size: Theme.text-caption;
                             font-weight: 600;
                             color: Theme.text-3;
                         }
-                        Text {
+                        SelectableText {
                             text: "" + root.stats.length;
                             font-size: Theme.text-large;
                             font-weight: 600;
@@ -295,13 +295,13 @@ export component AttendanceView inherits Rectangle {
                         spacing: 0px;
                         alignment: center;
                         Rectangle { vertical-stretch: 1; }
-                        Text {
+                        SelectableText {
                             text: "Wpisy";
                             font-size: Theme.text-caption;
                             font-weight: 600;
                             color: Theme.text-3;
                         }
-                        Text {
+                        SelectableText {
                             text: "" + root.attendances.length;
                             font-size: Theme.text-large;
                             font-weight: 600;

@@ -1,5 +1,5 @@
 import { Theme } from "style.slint";
-import { Icon, Button, ButtonKind, TextField } from "kit.slint";
+import { Icon, Button, ButtonKind, TextField, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 export component LoginView inherits Rectangle {
@@ -54,14 +54,14 @@ export component LoginView inherits Rectangle {
 
                     VerticalLayout {
                         spacing: 2px;
-                        Text {
+                        SelectableText {
                             text: "Librus";
                             font-size: Theme.text-large;
                             font-weight: 600;
                             color: Theme.text;
                             horizontal-alignment: center;
                         }
-                        Text {
+                        SelectableText {
                             text: "Zaloguj się do dziennika";
                             font-size: Theme.text-small;
                             color: Theme.text-3;
@@ -115,7 +115,7 @@ export component LoginView inherits Rectangle {
                             weight: 1.75;
                             y: 1px;
                         }
-                        Text {
+                        SelectableText {
                             text: root.error-message;
                             font-size: Theme.text-small;
                             color: Theme.danger;
@@ -136,7 +136,7 @@ export component LoginView inherits Rectangle {
                     }
                 }
 
-                Text {
+                SelectableText {
                     text: "Użyj danych logowania, które otrzymałeś od szkoły.";
                     font-size: Theme.text-caption;
                     color: Theme.text-4;

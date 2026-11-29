@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, IconButton, Button, ButtonKind, Divider, PageBody, PageHeader, Modal } from "kit.slint";
+import { Icon, IconButton, Button, ButtonKind, Divider, PageBody, PageHeader, Modal, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 // ── Data model ──────────────────────────────────────────────────────────────
@@ -94,14 +94,14 @@ component GridCell inherits Rectangle {
         spacing: 2px;
         alignment: start;
 
-        if root.cancelled : Text {
+        if root.cancelled : SelectableText {
             text: cell.lesson-type == 1 ? "Odwołane" : "Przeniesione";
             font-size: Theme.text-caption;
             font-weight: 600;
             color: Theme.danger;
             letter-spacing: 0.3px;
         }
-        if root.changed : Text {
+        if root.changed : SelectableText {
             text: cell.lesson-type == 2 ? "Zastępstwo" : "Przeniesione";
             font-size: Theme.text-caption;
             font-weight: 600;
@@ -130,7 +130,7 @@ component GridCell inherits Rectangle {
             alignment: start;
             height: 13px;
 
-            if cell.room != "" && cell.room != "-" : Text {
+            if cell.room != "" && cell.room != "-" : SelectableText {
                 text: "s. " + cell.room;
                 font-size: Theme.text-caption;
                 font-weight: 500;
@@ -171,13 +171,13 @@ component MetaRow {
         spacing: Theme.space-3;
         alignment: start;
 
-        Text {
+        SelectableText {
             text: root.label;
             font-size: Theme.text-small;
             color: Theme.text-3;
             width: 84px;
         }
-        Text {
+        SelectableText {
             text: root.value;
             font-size: Theme.text-small;
             color: Theme.text;
@@ -225,7 +225,7 @@ component LessonModal inherits Rectangle {
                         weight: 1.75;
                         y: (parent.height - self.height) / 2;
                     }
-                    Text {
+                    SelectableText {
                         text: root.status-label;
                         font-size: Theme.text-caption;
                         font-weight: 600;
@@ -235,7 +235,7 @@ component LessonModal inherits Rectangle {
                 }
             }
 
-            Text {
+            SelectableText {
                 text: root.cell.subject;
                 font-size: Theme.text-title;
                 font-weight: 600;
@@ -264,13 +264,13 @@ component LessonModal inherits Rectangle {
             VerticalLayout {
                 padding: Theme.space-3;
                 spacing: 2px;
-                Text {
+                SelectableText {
                     text: root.cell.event-category != "" ? root.cell.event-category : "Wydarzenie";
                     font-size: Theme.text-caption;
                     font-weight: 600;
                     color: Theme.accent-text;
                 }
-                Text {
+                SelectableText {
                     text: root.cell.event-content;
                     font-size: Theme.text-small;
                     color: Theme.text-2;
@@ -349,7 +349,7 @@ export component TimetableView inherits Rectangle {
                     width: root.col-width;
                     background: transparent;
 
-                    Text {
+                    SelectableText {
                         text: day;
                         font-size: Theme.text-caption;
                         font-weight: idx == root.today-col-index ? 700 : 600;
@@ -377,7 +377,7 @@ export component TimetableView inherits Rectangle {
                 Rectangle {
                     width: root.gutter-no;
                     background: transparent;
-                    Text {
+                    SelectableText {
                         text: row.no;
                         font-size: Theme.text-caption;
                         color: Theme.text-4;
@@ -392,14 +392,14 @@ export component TimetableView inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         spacing: 0px;
-                        Text {
+                        SelectableText {
                             text: row.hour-from;
                             font-size: Theme.text-caption;
                             font-weight: 600;
                             color: Theme.text-2;
                             horizontal-alignment: center;
                         }
-                        Text {
+                        SelectableText {
                             text: row.hour-to;
                             font-size: Theme.text-caption;
                             color: Theme.text-4;

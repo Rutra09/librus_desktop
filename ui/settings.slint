@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Button, ButtonKind, TextField, Toggle, Card, Divider, PageBody, PageColumn, PageHeader } from "kit.slint";
+import { Icon, Button, ButtonKind, TextField, Toggle, Card, Divider, PageBody, PageColumn, PageHeader, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 component SwitchRow {
@@ -19,14 +19,14 @@ component SwitchRow {
             spacing: 1px;
             horizontal-stretch: 1;
 
-            Text {
+            SelectableText {
                 text: root.label;
                 font-size: Theme.text-body;
                 color: Theme.text;
                 vertical-alignment: center;
                 wrap: word-wrap;
             }
-            if root.hint != "" : Text {
+            if root.hint != "" : SelectableText {
                 text: root.hint;
                 font-size: Theme.text-caption;
                 color: Theme.text-3;
@@ -106,13 +106,13 @@ export component SettingsView inherits Rectangle {
                         VerticalLayout {
                             spacing: 1px;
                             horizontal-stretch: 1;
-                            Text {
+                            SelectableText {
                                 text: "Dojazd do szkoły";
                                 font-size: Theme.text-title;
                                 font-weight: 600;
                                 color: Theme.text;
                             }
-                            Text {
+                            SelectableText {
                                 text: "Jakdojade wylicza, o której musisz wyjść na pierwszą lekcję.";
                                 font-size: Theme.text-caption;
                                 color: Theme.text-3;
@@ -163,7 +163,7 @@ export component SettingsView inherits Rectangle {
                             placeholder: "ul. Marszałkowska 10 lub nazwa przystanku";
                             text <=> root.jd-start-name;
                         }
-                        Text {
+                        SelectableText {
                             text: "Adres domowy albo nazwa przystanku początkowego.";
                             font-size: Theme.text-caption;
                             color: Theme.text-4;
@@ -177,7 +177,7 @@ export component SettingsView inherits Rectangle {
                             placeholder: "adres szkoły lub nazwa przystanku";
                             text <=> root.jd-dest-name;
                         }
-                        Text {
+                        SelectableText {
                             text: "Adres szkoły albo najbliższy przystanek docelowy.";
                             font-size: Theme.text-caption;
                             color: Theme.text-4;
@@ -220,7 +220,7 @@ export component SettingsView inherits Rectangle {
                         spacing: Theme.space-2;
                         alignment: start;
 
-                        Text {
+                        SelectableText {
                             text: root.save-status;
                             font-size: Theme.text-caption;
                             font-weight: 600;
@@ -261,7 +261,7 @@ export component SettingsView inherits Rectangle {
                             weight: 1.75;
                             y: 1px;
                         }
-                        Text {
+                        SelectableText {
                             text: "Współrzędne są uzupełniane automatycznie z podanych adresów. Koryguj tylko wtedy, gdy trasa wypada błędnie.";
                             font-size: Theme.text-caption;
                             color: Theme.text-3;
@@ -272,7 +272,7 @@ export component SettingsView inherits Rectangle {
 
                     Divider {}
 
-                    Text {
+                    SelectableText {
                         text: "Punkt początkowy";
                         font-size: Theme.text-caption;
                         font-weight: 600;
@@ -298,7 +298,7 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
-                    Text {
+                    SelectableText {
                         text: "Punkt docelowy";
                         font-size: Theme.text-caption;
                         font-weight: 600;

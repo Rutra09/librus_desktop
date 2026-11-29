@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Card, CardTitle, Divider, PageBody, PageHeader } from "kit.slint";
+import { Icon, Card, CardTitle, Divider, PageBody, PageHeader, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct DashboardGrade {
@@ -37,7 +37,7 @@ component GradeChip inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: root.tone.with-alpha(0.15);
 
-    Text {
+    SelectableText {
         text: root.value;
         font-size: Theme.text-small;
         font-weight: 600;
@@ -49,7 +49,7 @@ component GradeChip inherits Rectangle {
 
 component Hint {
     in property <string> text;
-    Text {
+    SelectableText {
         text: root.text;
         font-size: Theme.text-small;
         color: Theme.text-4;
@@ -97,7 +97,7 @@ export component DashboardView inherits Rectangle {
 
                             Rectangle { vertical-stretch: 1; }
 
-                            Text {
+                            SelectableText {
                                 text: "Dzień dobry";
                                 font-size: Theme.text-small;
                                 color: Theme.text-3;
@@ -110,7 +110,7 @@ export component DashboardView inherits Rectangle {
                                 overflow: elide;
                             }
                             Rectangle { height: Theme.space-2; }
-                            Text {
+                            SelectableText {
                                 text: "Miłego dnia w szkole.";
                                 font-size: Theme.text-small;
                                 color: Theme.text-3;
@@ -135,14 +135,14 @@ export component DashboardView inherits Rectangle {
 
                         Rectangle { vertical-stretch: 1; }
 
-                        Text {
+                        SelectableText {
                             text: "Szczęśliwy numer";
                             font-size: Theme.text-caption;
                             font-weight: 600;
                             color: Theme.text-3;
                             horizontal-alignment: center;
                         }
-                        Text {
+                        SelectableText {
                             text: root.lucky-number;
                             font-size: Theme.text-display;
                             font-weight: 600;
@@ -150,7 +150,7 @@ export component DashboardView inherits Rectangle {
                             letter-spacing: -1px;
                             horizontal-alignment: center;
                         }
-                        Text {
+                        SelectableText {
                             text: root.lucky-number-day;
                             font-size: Theme.text-caption;
                             color: Theme.text-4;
@@ -206,7 +206,7 @@ export component DashboardView inherits Rectangle {
                                         color: Theme.text;
                                         overflow: elide;
                                     }
-                                    Text {
+                                    SelectableText {
                                         text: g.date;
                                         font-size: Theme.text-caption;
                                         color: Theme.text-3;
@@ -257,7 +257,7 @@ export component DashboardView inherits Rectangle {
                                         overflow: elide;
                                     }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text {
+                                    SelectableText {
                                         text: hw.date;
                                         font-size: Theme.text-caption;
                                         font-weight: 600;
@@ -265,7 +265,7 @@ export component DashboardView inherits Rectangle {
                                         vertical-alignment: center;
                                     }
                                 }
-                                Text {
+                                SelectableText {
                                     text: hw.content;
                                     font-size: Theme.text-small;
                                     color: Theme.text-2;
@@ -310,7 +310,7 @@ export component DashboardView inherits Rectangle {
                                 alignment: start;
                                 height: 26px;
 
-                                Text {
+                                SelectableText {
                                     text: l.time;
                                     font-size: Theme.text-caption;
                                     font-weight: 600;
@@ -358,14 +358,14 @@ export component DashboardView inherits Rectangle {
                                 padding-bottom: Theme.space-2;
                                 padding-top: 2px;
 
-                                Text {
+                                SelectableText {
                                     text: a.title;
                                     font-size: Theme.text-body;
                                     font-weight: 500;
                                     color: Theme.text;
                                     wrap: word-wrap;
                                 }
-                                Text {
+                                SelectableText {
                                     text: a.date;
                                     font-size: Theme.text-caption;
                                     color: Theme.text-3;

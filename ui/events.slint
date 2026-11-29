@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Card, Badge, PageBody, PageHeader, Segmented, EmptyState } from "kit.slint";
+import { Icon, Card, Badge, PageBody, PageHeader, Segmented, EmptyState, SelectableText } from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIEvent {
@@ -47,7 +47,7 @@ component EventRow {
                     spacing: Theme.space-2;
                     alignment: start;
 
-                    Text {
+                    SelectableText {
                         text: root.item.subject;
                         font-size: Theme.text-body-lg;
                         font-weight: 600;
@@ -60,7 +60,7 @@ component EventRow {
                     }
                 }
 
-                Text {
+                SelectableText {
                     text: root.item.date
                         + (root.item.lesson-no != "" ? "  ·  lekcja " + root.item.lesson-no : "")
                         + (root.item.teacher != "" ? "  ·  " + root.item.teacher : "");
@@ -70,7 +70,7 @@ component EventRow {
             }
         }
 
-        Text {
+        SelectableText {
             text: root.item.content;
             font-size: Theme.text-body;
             color: Theme.text-2;

@@ -47,6 +47,31 @@ export component Icon inherits Rectangle {
     }
 }
 
+// ── SelectableText ───────────────────────────────────────────────────────────
+// Slint's `Text` is not selectable — no drag, no Ctrl+C, nothing. A read-only
+// `TextInput` is: it takes focus, draws a selection and handles the standard
+// copy shortcut.
+//
+// It inherits `TextInput` rather than wrapping it in a component on purpose.
+// A wrapper reports its layout size from its child, and `TextInput` sizes
+// itself from the parent, so the pair resolves to zero and every row collapses.
+// Inheriting keeps the builtin's own layout info, which is computed from the
+// text exactly like `Text`, so call sites keep their font, colour, alignment
+// and wrap properties unchanged.
+//
+// The one thing it cannot do is `overflow: elide`, so elided single-line labels
+// stay plain `Text` — the visible text is truncated anyway.
+
+export component SelectableText inherits TextInput {
+    read-only: true;
+    single-line: false;
+    wrap: no-wrap;
+    // The default selection colours come from the platform style, which is the
+    // light Fluent blue. Match the accent instead.
+    selection-background-color: Theme.accent;
+    selection-foreground-color: #ffffff;
+}
+
 // ── Button ───────────────────────────────────────────────────────────────────
 
 export component Button inherits Rectangle {
@@ -552,10 +577,20 @@ export component Modal inherits Rectangle {
         width: 100%;
         height: 100%;
         enabled: root.open;
-        clicked => { root.dismiss(); }
+        clicked => {
+            // A press inside the panel belongs to whatever control is under it,
+            // not to the backdrop. Rectangle has no hit area of its own, so the
+            // press reaches this handler and has to be filtered by geometry.
+            if self.mouse-x < panel.x
+                || self.mouse-x > panel.x + panel.width
+                || self.mouse-y < panel.y
+                || self.mouse-y > panel.y + panel.height {
+                root.dismiss();
+            }
+        }
     }
 
-    Rectangle {
+    panel := Rectangle {
         width: root.panel-width;
         height: root.panel-height > 0px ? root.panel-height : content.preferred-height;
         x: (parent.width - self.width) / 2;
@@ -573,18 +608,16 @@ export component Modal inherits Rectangle {
         animate opacity { duration: Theme.motion; easing: Theme.ease-standard; }
         animate transform-scale { duration: Theme.motion; easing: Theme.ease-out-strong; }
 
-        // Swallow clicks on the panel body so they don't reach the backdrop.
-        // Declared before the content so the content's controls stay on top.
-        TouchArea {}
-
+        // No click-blocking TouchArea here. One used to sit above the content
+        // (declaration order put it under, but hit-testing picked it first) and
+        // swallowed every press meant for a control inside the panel — the
+        // Zamknij button in the grades and timetable dialogs was dead. The
+        // backdrop now decides by geometry instead; see `ta` above.
         content := VerticalLayout {
             width: parent.width;
             padding: Theme.space-5;
             spacing: Theme.space-4;
             @children
         }
-
-        // While closed the panel is invisible but still laid out; block input.
-        if !root.open : TouchArea {}
     }
 }

@@ -2,8 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
 import {
     Icon, Button, ButtonKind, IconButton, Card, Divider, PageBody, PageHeader,
-    Segmented, Modal,
-} from "kit.slint";
+    Segmented, Modal, SelectableText } from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIGrade {
@@ -45,7 +44,7 @@ component GradeBadge inherits Rectangle {
     transform-scale: ta.pressed ? 0.94 : 1.0;
     animate transform-scale { duration: Theme.motion-fast; easing: Theme.ease-out-strong; }
 
-    txt := Text {
+    txt := SelectableText {
         text: root.grade.value;
         font-size: Theme.text-small;
         font-weight: 600;
@@ -93,13 +92,13 @@ component SubjectRow {
             if root.avg != "" : HorizontalLayout {
                 spacing: 4px;
                 alignment: end;
-                Text {
+                SelectableText {
                     text: "średnia";
                     font-size: Theme.text-caption;
                     color: Theme.text-3;
                     vertical-alignment: center;
                 }
-                Text {
+                SelectableText {
                     text: root.avg;
                     font-size: Theme.text-body;
                     font-weight: 600;
@@ -116,7 +115,7 @@ component SubjectRow {
             }
         }
 
-        if root.grades.length == 0 : Text {
+        if root.grades.length == 0 : SelectableText {
             text: "Brak ocen w tym semestrze";
             font-size: Theme.text-caption;
             color: Theme.text-4;
@@ -153,7 +152,7 @@ component GradeDetailModal inherits Rectangle {
         panel-width: 320px;
         dismiss => { root.dismiss(); }
 
-        Text {
+        SelectableText {
             text: root.subject;
             font-size: Theme.text-small;
             font-weight: 600;
@@ -172,7 +171,7 @@ component GradeDetailModal inherits Rectangle {
                 border-width: 1px;
                 border-color: root.grade.color.with-alpha(0.3);
 
-                Text {
+                SelectableText {
                     text: root.grade.value;
                     font-size: Theme.text-large;
                     font-weight: 600;
@@ -185,7 +184,7 @@ component GradeDetailModal inherits Rectangle {
 
         VerticalLayout {
             spacing: Theme.space-1;
-            Text {
+            SelectableText {
                 text: root.grade.desc;
                 font-size: Theme.text-body-lg;
                 font-weight: 600;
@@ -193,7 +192,7 @@ component GradeDetailModal inherits Rectangle {
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
-            Text {
+            SelectableText {
                 text: root.grade.date + (root.grade.weight != "" ? "  ·  waga " + root.grade.weight : "");
                 font-size: Theme.text-small;
                 color: Theme.text-3;
@@ -208,7 +207,7 @@ component GradeDetailModal inherits Rectangle {
             VerticalLayout {
                 padding: Theme.space-3;
                 spacing: 0px;
-                Text {
+                SelectableText {
                     text: root.grade.comment;
                     font-size: Theme.text-small;
                     color: Theme.text-2;
@@ -246,13 +245,13 @@ component SimulateModal inherits Rectangle {
 
         VerticalLayout {
             spacing: 2px;
-            Text {
+            SelectableText {
                 text: "Symulacja oceny";
                 font-size: Theme.text-title;
                 font-weight: 600;
                 color: Theme.text;
             }
-            Text {
+            SelectableText {
                 text: root.subject-name;
                 font-size: Theme.text-small;
                 color: Theme.text-3;
@@ -265,7 +264,7 @@ component SimulateModal inherits Rectangle {
         // Grade picker
         VerticalLayout {
             spacing: Theme.space-2;
-            Text {
+            SelectableText {
                 text: "Ocena";
                 font-size: Theme.text-caption;
                 font-weight: 600;
@@ -284,7 +283,7 @@ component SimulateModal inherits Rectangle {
                     animate background { duration: Theme.motion-fast; }
                     animate border-color { duration: Theme.motion-fast; }
 
-                    Text {
+                    SelectableText {
                         text: g;
                         font-size: Theme.text-body;
                         font-weight: 600;
@@ -311,7 +310,7 @@ component SimulateModal inherits Rectangle {
                     border-width: 1px;
                     border-color: (m == "+" ? root.mod == 1 : root.mod == 2) ? Theme.accent.with-alpha(0.5) : Theme.hairline;
 
-                    Text {
+                    SelectableText {
                         text: m;
                         font-size: Theme.text-small;
                         font-weight: 600;
@@ -332,7 +331,7 @@ component SimulateModal inherits Rectangle {
         // Weight
         VerticalLayout {
             spacing: Theme.space-2;
-            Text {
+            SelectableText {
                 text: "Waga oceny";
                 font-size: Theme.text-caption;
                 font-weight: 600;
@@ -399,7 +398,7 @@ export component GradesView inherits Rectangle {
                 height: 180px;
                 VerticalLayout {
                     alignment: center;
-                    Text {
+                    SelectableText {
                         text: "Brak ocen";
                         font-size: Theme.text-body-lg;
                         color: Theme.text-3;
