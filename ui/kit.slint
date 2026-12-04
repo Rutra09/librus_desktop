@@ -429,7 +429,11 @@ export component PageHeader {
 
     HorizontalLayout {
         spacing: Theme.space-3;
-        height: 34px;
+        // 22 px title + 1 px gap + 12 px subtitle is already 35 px of text
+        // before line height. At 34 the layout had to squeeze the subtitle and
+        // the bottom two rows of pixels — the tail of `g`, the ogonek on `ę` —
+        // were cut flat on every page.
+        height: 38px;
 
         if root.show-back : IconButton {
             icon: IconSet.ArrowLeft;
