@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use anyhow::Result;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use std::sync::Arc;
 // Trigger rebuild
 use tokio::sync::Mutex;
@@ -12,6 +12,7 @@ use librus_front::app_state::AppState;
 use librus_front::api::client::LibrusClient;
 use librus_front::api::auth::AuthState;
 use librus_front::api::models::{Grade, Lesson, Message};
+use librus_front::grades_math::{parse_grade_value, required_grade};
 use librus_front::session;
 use librus_front::store;
 use librus_front::updater;
@@ -21,6 +22,8 @@ slint::include_modules!();
 
 mod toast;
 mod tray;
+mod autostart;
+mod palette;
 
 fn session_to_auth(s: session::Session) -> AuthState {
     AuthState {
@@ -247,35 +250,6 @@ fn hex_to_color(hex: &str) -> slint::Color {
 //     slint::Color::from_rgb_u8(r, g, b)
 // }
 
-// Helper to parse grade value
-fn parse_grade_value(val: &str) -> Option<f32> {
-    let lower = val.to_lowercase();
-    if lower == "np" || lower == "nb" || lower == "zw" || lower == "?" || lower == "-" || lower == "" {
-        return None;
-    }
-    
-    // Check modifiers
-    let mut modifier = 0.0;
-    let mut base_str = lower.clone();
-    
-    if lower.contains('+') {
-        modifier = 0.5;
-        base_str = base_str.replace('+', "");
-    } else if lower.contains('-') {
-        modifier = -0.25; // Standard Polish school system often uses .75 for minus? e.g. 4- = 3.75. Or 3.5?
-        // Let's assume standard: 4- is usually treated as 3.75 or 3.5. 
-        // Librus often treats "+" as .5 and "-" as .75 of previous? 
-        // Let's go with .75 for X- (which means X - 0.25).
-        base_str = base_str.replace('-', "");
-    }
-    
-    if let Ok(base) = base_str.parse::<f32>() {
-        Some(base + modifier)
-    } else {
-        None
-    }
-}
-
 // ── Notifications ───────────────────────────────────────────────────────────
 //
 // The card itself is drawn by `toast.rs`; all it needs is a heading and one
@@ -405,6 +379,144 @@ async fn fetch_grades_data(client: LibrusClient, window_weak: slint::Weak<MainWi
 static FIRST_GRADES_LOAD: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
 
+/// Σ(value × weight), Σweight and the grade count per semester, cached so the
+/// target calculator can answer on a keystroke without re-walking the book.
+///
+/// A plain `std` mutex on purpose: the callback runs on the Slint event loop,
+/// which cannot `.await`, and `blocking_lock()` on a tokio mutex would panic if
+/// the loop ever runs inside the runtime.
+static GRADE_SUMMARY: std::sync::Mutex<([(f32, f32); 2], [usize; 2])> =
+    std::sync::Mutex::new(([(0.0, 0.0); 2], [0; 2]));
+
+/// Everything the .ics export needs, kept beside the UI models.
+///
+/// The models are what the pages render; this is the same data in the shape
+/// the calendar writer wants. Rebuilding it from the Slint models on click
+/// would work too, but then the export would silently lose anything the pages
+/// filter out (past events are shown, but a hidden tab is not a reason to drop
+/// a date from an export).
+static CAL_EVENTS: std::sync::Mutex<Vec<librus_front::ics::CalEvent>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The grade book flattened for the CSV export.
+///
+/// Same reasoning as `CAL_EVENTS`: the page models only carry what the rows
+/// render (a combined "kategoria (nauczyciel)" string, a formatted weight), and
+/// the export should keep those columns separate. A plain `std` mutex because
+/// the click handler runs on the Slint event loop and `state.grades` is a
+/// tokio mutex.
+static GRADE_CSV_ROWS: std::sync::Mutex<Vec<Vec<String>>> = std::sync::Mutex::new(Vec::new());
+
+/// Polish counts have three forms and a trap: 12–14 take the "many" one.
+fn event_count_label(n: usize) -> String {
+    let tail = n % 100;
+    let last = n % 10;
+    if n == 1 {
+        "1 wydarzenie".to_string()
+    } else if (2..=4).contains(&last) && !(12..=14).contains(&tail) {
+        format!("{n} wydarzenia")
+    } else {
+        format!("{n} wydarzeń")
+    }
+}
+
+/// Polish counts have three forms and a trap: 12–14 take the "many" one.
+fn grade_count_label(n: usize) -> String {
+    let tail = n % 100;
+    let last = n % 10;
+    if n == 1 {
+        "1 ocena".to_string()
+    } else if (2..=4).contains(&last) && !(12..=14).contains(&tail) {
+        format!("{n} oceny")
+    } else {
+        format!("{n} ocen")
+    }
+}
+
+/// Everything the summary card shows, for one semester and one target.
+///
+/// Returns `(average, count, needed_value, needed_note, tone)`. The note is
+/// what makes the number readable: "6.50" on its own is a puzzle, "nawet
+/// szóstka tego nie dźwignie" is an answer.
+fn summary_for(
+    totals: (f32, f32),
+    count: usize,
+    target: f32,
+) -> (String, String, String, String, slint::Color) {
+    let (sum, weight) = totals;
+    let average = if weight > 0.0 {
+        format!("{:.2}", sum / weight)
+    } else {
+        "—".to_string()
+    };
+    let count_label = grade_count_label(count);
+
+    if weight <= 0.0 {
+        return (
+            average,
+            count_label,
+            "—".to_string(),
+            "brak ocen w tym semestrze".to_string(),
+            slint::Color::from_rgb_u8(0x5a, 0x5a, 0x5e),
+        );
+    }
+
+    // One more grade at weight 1 — the common case, and the one a student can
+    // act on. Anything cleverer (weighted by what is actually coming) would
+    // need a timetable of tests we do not have.
+    let new_weight = 1.0;
+    let needed = required_grade(sum, weight, target, new_weight).unwrap_or(f32::NAN);
+
+    if !needed.is_finite() {
+        return (
+            average,
+            count_label,
+            "—".to_string(),
+            "nie da się policzyć".to_string(),
+            slint::Color::from_rgb_u8(0x5a, 0x5a, 0x5e),
+        );
+    }
+
+    if needed > 6.0 {
+        (
+            average,
+            count_label,
+            format!("{needed:.2}"),
+            "nawet szóstka tego nie dźwignie".to_string(),
+            slint::Color::from_rgb_u8(0xff, 0x45, 0x3a),
+        )
+    } else if needed < 1.0 {
+        (
+            average,
+            count_label,
+            "1".to_string(),
+            "już masz więcej niż cel".to_string(),
+            slint::Color::from_rgb_u8(0x30, 0xd1, 0x58),
+        )
+    } else {
+        (
+            average,
+            count_label,
+            format!("{needed:.2}"),
+            format!("na następnej ocenie (waga 1), żeby mieć {target:.2}"),
+            slint::Color::from_rgb_u8(0x4f, 0xa8, 0xff),
+        )
+    }
+}
+
+/// Push the card for `semester` (1 or 2) at `target_index` into the window.
+fn apply_summary(window: &MainWindow, totals: [(f32, f32); 2], counts: [usize; 2], semester: i32, target_index: i32) {
+    const TARGETS: [f32; 4] = [4.00, 4.50, 4.75, 5.00];
+    let idx = (target_index.clamp(0, 3)) as usize;
+    let sem = if semester == 1 { 0 } else { 1 };
+    let (avg, count, needed, note, tone) = summary_for(totals[sem], counts[sem], TARGETS[idx]);
+    window.set_summary_average(avg.as_str().into());
+    window.set_summary_count(count.as_str().into());
+    window.set_needed_value(needed.as_str().into());
+    window.set_needed_note(note.as_str().into());
+    window.set_needed_tone(tone);
+}
+
 async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState) {
     let categories_map = state.grade_categories.lock().await;
     let comments_map = state.grade_comments.lock().await;
@@ -417,6 +529,7 @@ async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState)
     let mut sums_s1: HashMap<i64, (f32, f32)> = HashMap::new();
     let mut sums_s2: HashMap<i64, (f32, f32)> = HashMap::new();
     let mut flat_dashboard_grades: Vec<DashboardGrade> = Vec::new();
+    let mut csv_rows: Vec<Vec<String>> = Vec::new();
 
     for g in grades_list.iter() {
             let subj_id = g.subject.as_ref().and_then(|s| s.id).unwrap_or(0);
@@ -487,8 +600,8 @@ async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState)
                 color: color.into(),
                 desc: combined_desc.into(), 
                 date: g.add_date.clone().unwrap_or("-".into()).into(),
-                weight: weight_str.into(),
-                comment: comment_text.into(),
+                weight: weight_str.clone().into(),
+                comment: comment_text.clone().into(),
             };
             
             // If simulated, assume semester 2 (current)
@@ -501,12 +614,37 @@ async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState)
             }
 
             let subj_name = subjects_map.get(&subj_id).cloned().unwrap_or(format!("Subject {}", subj_id));
+
+            // Both semesters land in the file, each row labelled with the one
+            // it came from — the export is the whole book, not the page.
+            csv_rows.push(vec![
+                subj_name.clone(),
+                sem_final.to_string(),
+                val_str.clone(),
+                weight_str.clone(),
+                cat_name.clone(),
+                g.add_date.clone().unwrap_or_default(),
+                teacher_name.clone(),
+                comment_text.clone(),
+            ]);
             flat_dashboard_grades.push(DashboardGrade {
                 subject: subj_name.into(),
                 grade: val_str.clone().into(),
                 date: g.add_date.clone().unwrap_or("-".into()).into(),
                 tone: color.into(),
             });
+    }
+
+    // Sorted the way a person reads the file: subject, then semester, then
+    // date. The API order is by id, which looks like noise in Excel.
+    csv_rows.sort_by(|a, b| {
+        a[0].to_lowercase()
+            .cmp(&b[0].to_lowercase())
+            .then_with(|| a[1].cmp(&b[1]))
+            .then_with(|| a[5].cmp(&b[5]))
+    });
+    if let Ok(mut slot) = GRADE_CSV_ROWS.lock() {
+        *slot = csv_rows;
     }
 
     flat_dashboard_grades.sort_by(|a, b| b.date.cmp(&a.date));
@@ -542,17 +680,32 @@ async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState)
             let avg_current = avg_s2.clone();
             let list_current = list_s2.clone();
 
-            ui_list_raw.push((subj_name, avg_current, list_current, avg_s1, list_s1, avg_s2, list_s2));
+            ui_list_raw.push((subj_id, subj_name, avg_current, list_current, avg_s1, list_s1, avg_s2, list_s2));
     }
     
     // Sort by subject name
     ui_list_raw.sort_by(|a, b| a.0.cmp(&b.0));
 
+    // Per-subject sums collapse into one pair per semester — the whole book,
+    // weighted, which is what the summary card and the target calculator need.
+    let totals: [(f32, f32); 2] = [
+        sums_s1.values().fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1)),
+        sums_s2.values().fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1)),
+    ];
+    let counts: [usize; 2] = [grades_per_semester.0, grades_per_semester.1];
+
+    // Cached so the target calculator can answer on a keystroke instead of
+    // re-walking the grade book.
+    if let Ok(mut slot) = GRADE_SUMMARY.lock() {
+        *slot = (totals, counts);
+    }
+
     // Update UI
     let _ = slint::invoke_from_event_loop(move || {
             let mut final_list = Vec::new();
-            for (name, avg, grades, avg1, grades1, avg2, grades2) in ui_list_raw {
+            for (subject_id, name, avg, grades, avg1, grades1, avg2, grades2) in ui_list_raw {
                 final_list.push(UISubjectGrades {
+                    id: subject_id as i32,
                     subject_name: name.into(),
                     average: avg.into(),
                     grades: std::rc::Rc::new(slint::VecModel::from(grades)).into(),
@@ -581,6 +734,13 @@ async fn update_grades_ui(window_weak: slint::Weak<MainWindow>, state: AppState)
 
                 window.set_grades_list(model.into());
                 window.set_dashboard_recent_grades(db_model.into());
+                apply_summary(
+                    &window,
+                    totals,
+                    counts,
+                    window.get_grades_semester(),
+                    window.get_grades_target(),
+                );
             }
     });
 }
@@ -1087,6 +1247,38 @@ async fn fetch_attendances_data(client: LibrusClient, window_weak: slint::Weak<M
         }
         ui_stats.sort_by(|a, b| a.name.cmp(&b.name));
 
+        // The statute's line is 50% of a subject's lessons. Anything at or over
+        // it means the teacher may refuse to classify, so it is worth saying
+        // before the term ends rather than after.
+        let mut over: Vec<String> = Vec::new();
+        let mut near: Vec<String> = Vec::new();
+        for s in &ui_stats {
+            let pct = librus_front::attendance::unexcused_share(
+                s.absence_unexcused_count,
+                s.total_count,
+            ) * 100.0;
+            let label = format!("{} ({:.0}%)", s.name, pct);
+            match librus_front::attendance::risk(s.absence_unexcused_count, s.total_count) {
+                librus_front::attendance::Risk::Over => over.push(label),
+                librus_front::attendance::Risk::Near => near.push(label),
+                librus_front::attendance::Risk::Safe => {}
+            }
+        }
+        let over_count = over.len() as i32;
+        let over_text = if over.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Nieusprawiedliwione przekraczają 50% lekcji: {}. Nauczyciel może nie sklasyfikować.",
+                over.join(", ")
+            )
+        };
+        let near_text = if near.is_empty() {
+            String::new()
+        } else {
+            format!("Blisko progu 50%: {}.", near.join(", "))
+        };
+
         let _ = slint::invoke_from_event_loop(move || {
              let model = std::rc::Rc::new(slint::VecModel::from(ui_atts));
              let stats_model = std::rc::Rc::new(slint::VecModel::from(ui_stats));
@@ -1094,6 +1286,9 @@ async fn fetch_attendances_data(client: LibrusClient, window_weak: slint::Weak<M
                  window.set_attendances_list(model.into());
                  window.set_attendance_stats(stats_model.into());
                  window.set_attendance_frequency(freq.into());
+                 window.set_attendance_risk_count(over_count);
+                 window.set_attendance_risk_text(over_text.as_str().into());
+                 window.set_attendance_near_text(near_text.as_str().into());
              }
         });
     }
@@ -1177,7 +1372,13 @@ async fn fetch_messages_data(client: LibrusClient, window_weak: slint::Weak<Main
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(window) = window_weak.upgrade() {
                     let model = std::rc::Rc::new(slint::VecModel::from(ui_messages));
-                    window.set_messages_list(model.into());
+                    window.set_messages_list(model.clone().into());
+                    // A fresh inbox clears whatever was typed before: the
+                    // filter would otherwise hide the new mail that the
+                    // notification just announced.
+                    window.set_visible_messages_list(model.into());
+                    window.set_messages_search("".into());
+                    window.set_messages_unread_only(false);
                     window.set_messages_loading(false);
                     window.set_messages_error("".into());
                     window.set_unread_count(unread);
@@ -1277,8 +1478,17 @@ async fn fetch_homework_data(client: LibrusClient, window_weak: slint::Weak<Main
                      date: date.into(),
                      category: category,
                      author: author,
+                     done: false,
                  });
             }
+
+            // The ticks are ours, not Librus's — stamp them in from the local
+            // state file so a refresh does not silently untick everything.
+            let done_ids = store::done_homework();
+            for hw in ui_homeworks.iter_mut() {
+                hw.done = done_ids.contains(&(hw.id as i64));
+            }
+            let done_count = ui_homeworks.iter().filter(|h| h.done).count() as i32;
             
             // Sort by date desc
             ui_homeworks.sort_by(|a, b| b.date.cmp(&a.date));
@@ -1304,6 +1514,7 @@ async fn fetch_homework_data(client: LibrusClient, window_weak: slint::Weak<Main
                  let db_model = std::rc::Rc::new(slint::VecModel::from(db_hw_final));
                  if let Some(window) = window_weak.upgrade() {
                      window.set_homework_list(model.into());
+                     window.set_homework_done_count(done_count);
                      window.set_dashboard_upcoming_homework(db_model.into());
                  }
             });
@@ -1325,6 +1536,7 @@ async fn fetch_events_data(client: LibrusClient, window_weak: slint::Weak<MainWi
         let mut upcoming_events = Vec::new();
         let mut today_events = Vec::new();
         let mut past_events = Vec::new();
+        let mut cal_events: Vec<librus_front::ics::CalEvent> = Vec::new();
         
         let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
         
@@ -1353,7 +1565,25 @@ async fn fetch_events_data(client: LibrusClient, window_weak: slint::Weak<MainWi
              let content = e.content.clone().unwrap_or_default();
              let date = e.date.clone().unwrap_or_default();
              let lesson_no = e.lesson_no.map(|l| l.to_string()).unwrap_or_default();
-             
+
+             // Built before the fields move into the UI struct below.
+             cal_events.push(librus_front::ics::CalEvent {
+                 date: date.clone(),
+                 summary: if subject_name == "?" || subject_name.is_empty() {
+                     category_name.clone()
+                 } else {
+                     format!("{} — {}", category_name, subject_name)
+                 },
+                 description: {
+                     let mut d = content.clone();
+                     if !lesson_no.is_empty() {
+                         d.push_str(&format!("\nLekcja {lesson_no}"));
+                     }
+                     d
+                 },
+                 category: category_name.clone(),
+             });
+
              let ui_event = UIEvent {
                  subject: subject_name.into(),
                  content: content.into(),
@@ -1381,7 +1611,14 @@ async fn fetch_events_data(client: LibrusClient, window_weak: slint::Weak<MainWi
         
         // Past: descending (most recent first)
         past_events.sort_by(|a, b| b.date.cmp(&a.date));
-        
+
+        // The export keeps past events too: importing a terminarz that stops
+        // today makes last week's test look like it never happened.
+        cal_events.sort_by(|a, b| a.date.cmp(&b.date));
+        if let Ok(mut slot) = CAL_EVENTS.lock() {
+            *slot = cal_events;
+        }
+
         let _ = slint::invoke_from_event_loop(move || {
              let upcoming_model = std::rc::Rc::new(slint::VecModel::from(upcoming_events));
              let today_model = std::rc::Rc::new(slint::VecModel::from(today_events));
@@ -1692,6 +1929,10 @@ async fn timed<F: std::future::Future>(label: &'static str, fut: F) -> F::Output
 }
 
 async fn refresh_all_data(client: LibrusClient, window_weak: slint::Weak<MainWindow>, state: AppState, week_start: String) {
+    // A refresh is an attempt to be current; if it succeeds, whatever the last
+    // one had to serve from disk is no longer the truth.
+    librus_front::cache::reset_stale();
+
     // 1. Metadata (fast, sync-ish)
     fetch_metadata(client.clone(), state.clone()).await;
     perf::mark("metadata ready");
@@ -1720,6 +1961,16 @@ async fn refresh_all_data(client: LibrusClient, window_weak: slint::Weak<MainWin
     perf::mark("all data ready");
     log::info!("[perf] {} HTTP requests this process", librus_front::api::client::request_count());
     log::info!("Refresh complete.");
+
+    // Every fetch has reported by now, so this is the point where "did any of
+    // it come from disk" has a final answer.
+    let note = librus_front::cache::stale_note();
+    let weak_note = window_weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(window) = weak_note.upgrade() {
+            window.set_offline_note(note.as_str().into());
+        }
+    });
 
     // The tray reads the same model the views do; push it once the refresh has
     // landed instead of letting it wait for the next tick.
@@ -1751,6 +2002,220 @@ async fn main() -> Result<()> {
     // Initialize UI
     let main_window = MainWindow::new()?;
     perf::mark("window created");
+
+    // Ctrl+K. The handler lives in `src/palette.rs`; all that is registered
+    // here is the wire between the Slint callback and the search itself.
+    palette::install(&main_window);
+    palette::install_backspace(&main_window);
+
+    // ── Homework ticks ──────────────────────────────────────────────────────
+    // Librus has no "done" flag, so the tick is ours: written to the local
+    // state file and stamped back onto the row. Rebuilding the model keeps the
+    // strike-through and the header counter in step without a second copy of
+    // the list living in Rust.
+    let mw_hw = main_window.as_weak();
+    main_window.on_homework_done_toggled(move |id, done| {
+        let Some(w) = mw_hw.upgrade() else { return };
+        store::set_done(id as i64, done);
+        let model = w.get_homework_list();
+        let mut items: Vec<UIHomework> = (0..model.row_count())
+            .filter_map(|i| model.row_data(i))
+            .collect();
+        for it in items.iter_mut() {
+            if it.id == id {
+                it.done = done;
+            }
+        }
+        let done_count = items.iter().filter(|h| h.done).count() as i32;
+        w.set_homework_list(std::rc::Rc::new(slint::VecModel::from(items)).into());
+        w.set_homework_done_count(done_count);
+    });
+
+
+    // ── Target calculator ───────────────────────────────────────────────────
+    // Pure arithmetic over the cached totals — the lock is taken, the pair is
+    // copied and released before any formatting happens.
+    let mw_sum = main_window.as_weak();
+    main_window.on_summary_request(move |semester, target_index| {
+        if let Some(w) = mw_sum.upgrade() {
+            let (totals, counts) = GRADE_SUMMARY
+                .lock()
+                .map(|g| *g)
+                .unwrap_or(([(0.0, 0.0); 2], [0; 2]));
+            apply_summary(&w, totals, counts, semester, target_index);
+        }
+    });
+
+    // ── Export .ics ─────────────────────────────────────────────────────────
+    // The dialog is modal and blocks, which is what a save dialog is supposed
+    // to do; it runs its own message loop, so the window behind it keeps
+    // painting. The file itself is a few kilobytes and writes instantly.
+    let mw_ics = main_window.as_weak();
+    main_window.on_export_ics(move || {
+        let Some(w) = mw_ics.upgrade() else {
+            return;
+        };
+
+        let events = CAL_EVENTS.lock().map(|g| g.clone()).unwrap_or_default();
+        if events.is_empty() {
+            toast::show(
+                toast::Kind::Done,
+                "Nie ma czego eksportować",
+                "Terminarz jest pusty — odśwież i spróbuj jeszcze raz.",
+            );
+            return;
+        }
+
+        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let body = librus_front::ics::build(&events, &stamp);
+
+        let suggested = format!(
+            "librus-terminarz-{}.ics",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        // Win32 filter shape: description/pattern pairs, closed by an empty pair.
+        const FILTER: &str = "Kalendarz iCalendar (*.ics)\0*.ics\0Wszystkie pliki (*.*)\0*.*\0\0";
+
+        let owner = librus_front::platform::hwnd_of(w.window());
+        let Some(path) = librus_front::platform::pick_save_path(
+            owner,
+            "Zapisz terminarz",
+            &suggested,
+            FILTER,
+            "ics",
+        ) else {
+            return; // cancelled — silence is the right answer
+        };
+
+        match std::fs::write(&path, body.as_bytes()) {
+            Ok(()) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "terminarz.ics".into());
+                toast::show(
+                    toast::Kind::Done,
+                    "Terminarz zapisany",
+                    &format!("{} · {}", name, event_count_label(events.len())),
+                );
+            }
+            Err(e) => {
+                log::error!("ics export failed for {}: {e}", path.display());
+                toast::show(
+                    toast::Kind::Done,
+                    "Nie udało się zapisać",
+                    &e.to_string(),
+                );
+            }
+        }
+    });
+
+    // ── Export grades to CSV ────────────────────────────────────────────────
+    let mw_csv = main_window.as_weak();
+    main_window.on_export_csv(move || {
+        let Some(w) = mw_csv.upgrade() else {
+            return;
+        };
+
+        let rows = GRADE_CSV_ROWS.lock().map(|g| g.clone()).unwrap_or_default();
+        if rows.is_empty() {
+            toast::show(
+                toast::Kind::Done,
+                "Nie ma czego eksportować",
+                "Dziennik jest pusty — odśwież oceny i spróbuj jeszcze raz.",
+            );
+            return;
+        }
+
+        const HEADERS: [&str; 8] = [
+            "Przedmiot",
+            "Semestr",
+            "Ocena",
+            "Waga",
+            "Kategoria",
+            "Data",
+            "Nauczyciel",
+            "Komentarz",
+        ];
+        let body = librus_front::csv::build(&HEADERS, &rows);
+        let count = rows.len();
+
+        let suggested = format!(
+            "librus-oceny-{}.csv",
+            chrono::Local::now().format("%Y-%m-%d")
+        );
+        const FILTER: &str = "Arkusz CSV (*.csv)\0*.csv\0Wszystkie pliki (*.*)\0*.*\0\0";
+
+        let owner = librus_front::platform::hwnd_of(w.window());
+        let Some(path) = librus_front::platform::pick_save_path(
+            owner,
+            "Zapisz oceny",
+            &suggested,
+            FILTER,
+            "csv",
+        ) else {
+            return; // cancelled — silence is the right answer
+        };
+
+        match std::fs::write(&path, body.as_bytes()) {
+            Ok(()) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "oceny.csv".into());
+                toast::show(
+                    toast::Kind::Done,
+                    "Oceny zapisane",
+                    &format!("{} · {}", name, grade_count_label(count)),
+                );
+            }
+            Err(e) => {
+                log::error!("csv export failed for {}: {e}", path.display());
+                toast::show(
+                    toast::Kind::Done,
+                    "Nie udało się zapisać",
+                    &e.to_string(),
+                );
+            }
+        }
+    });
+
+    // ── Autostart ───────────────────────────────────────────────────────────
+    // One registry read on a worker thread, so a slow or locked-down key
+    // cannot hold up the first frame. The switch is corrected a moment after
+    // it appears rather than the window waiting on advapi32.
+    {
+        let weak = main_window.as_weak();
+        std::thread::spawn(move || {
+            let enabled = autostart::is_enabled();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak.upgrade() {
+                    w.set_autostart(enabled);
+                }
+            });
+        });
+    }
+
+    let mw_prefs = main_window.as_weak();
+    main_window.on_apply_prefs(move |enabled, minimized| {
+        let weak = mw_prefs.clone();
+        // advapi32 is fast but it can still block on a roaming profile or an
+        // antivirus filter; the switch settles when the write comes back.
+        std::thread::spawn(move || {
+            autostart::set_enabled(enabled, minimized);
+            // Re-read rather than trust the write: if the key is locked down
+            // the switch has to fall back to what is actually there.
+            let actual = autostart::is_enabled();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(w) = weak.upgrade() {
+                    w.set_autostart(actual);
+                    if !actual {
+                        w.set_start_minimized(false);
+                    }
+                }
+            });
+        });
+    });
 
     // Frameless window: give Win32 back the caption/resize hit-test, otherwise
     // the window can be neither dragged nor resized (see src/platform.rs).
@@ -1815,6 +2280,19 @@ async fn main() -> Result<()> {
             let _ = window.hide();
         }
     });
+
+    // Started by the login hook: the window is realised, drawn once and then
+    // put away. Slint shows the root window as part of entering the event
+    // loop, so this cannot happen before it starts — the icon in the tray is
+    // the only thing the user should see.
+    if tray_ready && autostart::launched_minimized() {
+        let mw_start = main_window.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
+            if let Some(window) = mw_start.upgrade() {
+                let _ = window.hide();
+            }
+        });
+    }
 
     // Alt+F4 / the shell's close button go through the same decision.
     if tray_ready {
@@ -1958,6 +2436,10 @@ async fn main() -> Result<()> {
     let app_state_clone = app_state.clone();
     main_window.on_request_logout(move || {
         let _ = session::clear_session();
+        // Cached payloads belong to the account that fetched them. Dropping
+        // them here means a failed login for the next account shows nothing
+        // rather than someone else's grades.
+        librus_front::cache::clear();
         let main_window_weak = main_window_weak.clone();
         let app_state_clone = app_state_clone.clone();
         
@@ -1971,6 +2453,7 @@ async fn main() -> Result<()> {
                      window.set_active_page(0);
                      window.set_user_name("...".into());
                      window.set_lucky_number("-".into());
+                     window.set_offline_note("".into());
                      window.set_timetable_grid_rows(std::rc::Rc::new(slint::VecModel::from(vec![] as Vec<UIGridRow>)).into());
                      window.set_timetable_day_headers(std::rc::Rc::new(slint::VecModel::from(vec![] as Vec<slint::SharedString>)).into());
                  }
@@ -1990,7 +2473,7 @@ async fn main() -> Result<()> {
     // Simulated Grade Callback
     let main_window_weak = main_window.as_weak();
     let app_state_clone = app_state.clone();
-    main_window.on_add_simulated_grade(move |subject_idx, value: slint::SharedString, weight| {
+    main_window.on_add_simulated_grade(move |subject_id, value: slint::SharedString, weight, semester| {
         let main_window_weak = main_window_weak.clone();
         let app_state_clone = app_state_clone.clone();
         let val_str = value.to_string();
@@ -1999,18 +2482,12 @@ async fn main() -> Result<()> {
             let state = app_state_clone.lock().await;
             let state_copy = state.clone();
             
-            // 1. Identify Subject
-            let subj_id = {
-                let subjects_map = state.subjects.lock().await;
-                let mut subjects_vec: Vec<_> = subjects_map.iter().collect();
-                subjects_vec.sort_by(|a, b| a.1.cmp(b.1));
-                
-                if (subject_idx as usize) < subjects_vec.len() {
-                    *subjects_vec[subject_idx as usize].0
-                } else {
-                    0
-                }
-            };
+            // The id comes straight from the row the user pressed "+" on.
+            // Looking it up by index here used to land on a different subject:
+            // this list is sorted by name and the id map was sorted again,
+            // independently, so the two orders disagreed from the first entry
+            // that differed.
+            let subj_id = subject_id as i64;
             
             if subj_id != 0 {
                 // 2. Create Fake Grade
@@ -2036,7 +2513,7 @@ async fn main() -> Result<()> {
                         grade: Some(val_str),
                         subject: Some(librus_front::api::models::IdRef{id: Some(subj_id)}),
                         category: Some(librus_front::api::models::IdRef{id: Some(neg_id)}),
-                        semester: Some(0), 
+                        semester: Some(semester), 
                         add_date: Some("Teraz".into()),
                         is_constituent: None, is_semester: None, is_semester_proposition: None, 
                         is_final: None, is_final_proposition: None, 
@@ -2258,6 +2735,40 @@ async fn main() -> Result<()> {
         });
     });
 
+
+    // ── Message search / unread filter ──────────────────────────────────────
+    // Runs on the event loop against the model already in the window, so a
+    // keystroke never touches the network or the tokio mutex.
+    let mw_filter = main_window.as_weak();
+    main_window.on_filter_messages(move |query, unread_only| {
+        let Some(w) = mw_filter.upgrade() else {
+            return;
+        };
+
+        let q = librus_front::search::Query::new(query.as_str());
+        let mut kept = Vec::new();
+        for m in w.get_messages_list().iter() {
+            if unread_only && m.read {
+                continue;
+            }
+            if q.matches(&[m.subject.as_str(), m.sender.as_str(), m.date.as_str()]) {
+                kept.push(m.clone());
+            }
+        }
+
+        log::info!(
+            "[messages] filtr {:?} (nieprzeczytane={}) → {} z {}",
+            query.as_str(),
+            unread_only,
+            kept.len(),
+            w.get_messages_list().row_count()
+        );
+
+        w.set_visible_messages_list(std::rc::Rc::new(slint::VecModel::from(kept)).into());
+        // The open message is usually not in the new hit list, and a detail
+        // pane whose message is no longer on the left is a lie.
+        w.set_showing_details(false);
+    });
 
     // Synergia Credentials Callbacks
     let main_window_weak = main_window.as_weak();

@@ -95,7 +95,29 @@ impl LibrusClient {
     /// Perform a GET request to a Librus API endpoint.
     ///
     /// `endpoint` is relative to `api.librus.pl/2.0/`, e.g. `"Grades"` or `"Timetables?weekStart=2024-01-01"`.
+    /// `GET` an API endpoint, with the last good payload as a fallback.
+    ///
+    /// Success is cached; failure falls back to the cache and reports the
+    /// payload as if the request had worked, so every caller keeps its normal
+    /// code path. The staleness is not hidden — [`crate::cache::stale_since`]
+    /// remembers that this happened and the shell puts a banner up.
     pub async fn api_get(&self, endpoint: &str) -> Result<Value> {
+        match self.api_get_live(endpoint).await {
+            Ok(value) => {
+                crate::cache::store(endpoint, &value);
+                Ok(value)
+            }
+            Err(e) => match crate::cache::load(endpoint) {
+                Some(value) => {
+                    log::warn!("{endpoint}: using the cached payload ({e})");
+                    Ok(value)
+                }
+                None => Err(e),
+            },
+        }
+    }
+
+    async fn api_get_live(&self, endpoint: &str) -> Result<Value> {
         let token = self.ensure_token().await?;
         let url = format!("{}/{}", LIBRUS_API_URL, endpoint);
 
@@ -289,6 +311,85 @@ impl LibrusClient {
         auth.synergia_cookie = Some(synergia_cookie);
         auth.messages_session_expiry = Some(expiry);
     }
+    /// Scrape `moje_zadania` into events.
+    ///
+    /// Split out of the fetch so it can be tested against a saved page: the
+    /// column order is positional and undocumented, so the only way to know a
+    /// change in Synergia's markup broke it is to parse a real one and look at
+    /// what comes out.
+    ///
+    /// Columns used, by index: 0 subject, 1 teacher, 2 topic, 6 due date, and
+    /// the homework id buried in the `onclick` of the `<input>` in column 9.
+    /// Rows with fewer than ten cells are layout rows and are skipped.
+    ///
+    /// `first_id` is the fallback id for rows whose `onclick` carries no
+    /// `/podglad/<id>` — those would otherwise all share one id and collide in
+    /// the UI list.
+    pub fn parse_homework_html(html: &str, first_id: i64) -> Vec<crate::api::models::Event> {
+        let document = scraper::Html::parse_document(html);
+        let Ok(table_selector) =
+            scraper::Selector::parse("table.myHomeworkTable > tbody > tr")
+        else {
+            return Vec::new();
+        };
+        let Ok(td_selector) = scraper::Selector::parse("td") else {
+            return Vec::new();
+        };
+        let Ok(input_selector) = scraper::Selector::parse("input") else {
+            return Vec::new();
+        };
+
+        let mut events = Vec::new();
+        let mut next_id = first_id;
+
+        for row in document.select(&table_selector) {
+            let cells: Vec<_> = row.select(&td_selector).collect();
+            if cells.len() < 10 {
+                continue;
+            }
+
+            let text_of = |i: usize| cells[i].text().collect::<String>().trim().to_string();
+
+            let subject_name = text_of(0);
+            let teacher_name = text_of(1);
+            let topic = text_of(2);
+            let event_date_str = text_of(6);
+
+            let mut homework_id = next_id;
+            if let Some(input) = cells[9].select(&input_selector).next() {
+                if let Some(onclick) = input.value().attr("onclick") {
+                    if let Some(start) = onclick.find("/podglad/") {
+                        let tail = &onclick[start + 9..];
+                        if let Some(end) = tail.find('\'') {
+                            if let Ok(id) = tail[..end].parse::<i64>() {
+                                homework_id = id;
+                            }
+                        }
+                    }
+                }
+            }
+            next_id += 1;
+
+            events.push(crate::api::models::Event {
+                id: Some(homework_id),
+                date: Some(event_date_str),
+                time_from: None,
+                lesson_no: None,
+                content: Some(topic),
+                category: Some(crate::api::models::IdRef { id: Some(-1) }), // -1: scraped homework
+                subject: Some(crate::api::models::IdRef { id: Some(0) }),   // 0: scraped subject
+                created_by: Some(crate::api::models::IdRef { id: Some(0) }),
+                class: None,
+                add_date: None,
+                scraped_subject: Some(subject_name),
+                scraped_teacher: Some(teacher_name),
+                scraped_category: Some("Zadanie domowe".to_string()),
+            });
+        }
+
+        events
+    }
+
     /// Fetch homework entries via Synergia scraping.
     pub async fn fetch_homework_via_synergia(&self, date_from: Option<&str>, date_to: Option<&str>) -> Result<Vec<crate::api::models::Event>> {
         let url = "https://synergia.librus.pl/moje_zadania";
@@ -348,56 +449,9 @@ impl LibrusClient {
                  }
             } else {
                 let html = response.text().await?;
-                let document = scraper::Html::parse_document(&html);
-                let table_selector = scraper::Selector::parse("table.myHomeworkTable > tbody > tr").unwrap();
-                let td_selector = scraper::Selector::parse("td").unwrap();
-                
-                for row in document.select(&table_selector) {
-                    let cells: Vec<_> = row.select(&td_selector).collect();
-                    if cells.len() >= 10 {
-                        let subject_name = cells[0].text().collect::<String>().trim().to_string();
-                        let teacher_name = cells[1].text().collect::<String>().trim().to_string();
-                        let topic = cells[2].text().collect::<String>().trim().to_string();
-                        // cells[3] is options
-                        // cells[4] is date added?
-                        // cells[5] is options?
-                        // cells[6] is date of event?
-                        let event_date_str = cells[6].text().collect::<String>().trim().to_string();
-                        
-                        // Extract ID
-                        let input_selector = scraper::Selector::parse("input").unwrap();
-                        let mut homework_id = id_counter;
-                        if let Some(input) = cells[9].select(&input_selector).next() {
-                            if let Some(onclick) = input.value().attr("onclick") {
-                                if let Some(start) = onclick.find("/podglad/") {
-                                     let end_part = &onclick[start + 9..];
-                                     if let Some(end) = end_part.find('\'') {
-                                         if let Ok(id) = end_part[0..end].parse::<i64>() {
-                                             homework_id = id;
-                                         }
-                                     }
-                                }
-                            }
-                        }
-                        id_counter += 1;
-
-                        events.push(crate::api::models::Event {
-                            id: Some(homework_id),
-                            date: Some(event_date_str),
-                            time_from: None,
-                            lesson_no: None,
-                            content: Some(topic),
-                            category: Some(crate::api::models::IdRef { id: Some(-1) }), // -1 for scraped homework
-                            subject: Some(crate::api::models::IdRef { id: Some(0) }), // 0 for scraped subject
-                            created_by: Some(crate::api::models::IdRef { id: Some(0) }),
-                            class: None,
-                            add_date: None,
-                            scraped_subject: Some(subject_name),
-                            scraped_teacher: Some(teacher_name),
-                            scraped_category: Some("Zadanie domowe".to_string()),
-                        });
-                    }
-                }
+                let parsed = Self::parse_homework_html(&html, id_counter);
+                id_counter += parsed.len() as i64;
+                events.extend(parsed);
             }
             
             // Move to next chunk (inclusive logic: +1 day)

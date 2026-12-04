@@ -1,0 +1,344 @@
+import { Theme } from "style.slint";
+import { Icon, SelectableText } from "kit.slint";
+import { IconSet, Icon as LucideIcon } from "@lucide";
+import { ScrollView } from "std-widgets.slint";
+
+// One search result. `kind` picks the glyph and the tint, `page` is where
+// Enter takes you — the palette never navigates on its own, it hands the
+// index back and the window decides.
+export struct PaletteHit {
+    kind: string,
+    title: string,
+    subtitle: string,
+    page: int,
+    /// Which row on that page the hit refers to, or -1 when the page is the
+    /// whole answer (a message list, a week of lessons). Only the grades page
+    /// uses it: landing on "Oceny" and leaving the user to find the subject
+    /// themselves is the difference between a jump and a suggestion.
+    target: int,
+}
+
+component HitRow inherits Rectangle {
+    in property <PaletteHit> hit;
+    in property <bool> active: false;
+    callback activate;
+
+    height: 44px;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.motion-fast; }
+
+    property <brush> tile-bg: root.hit.kind == "grade" ? Theme.accent-soft
+        : root.hit.kind == "message" ? #30d1581f
+        : root.hit.kind == "homework" ? #ff9f0a1f
+        : root.hit.kind == "event" ? #bf5af21f
+        : #ffffff14;
+
+    property <color> tile-ink: root.hit.kind == "grade" ? Theme.accent-text
+        : root.hit.kind == "message" ? Theme.success
+        : root.hit.kind == "homework" ? Theme.warning
+        : root.hit.kind == "event" ? #bf5af2
+        : Theme.text-2;
+
+    property <LucideIcon> glyph: root.hit.kind == "grade" ? IconSet.GraduationCap
+        : root.hit.kind == "message" ? IconSet.Mail
+        : root.hit.kind == "homework" ? IconSet.ClipboardList
+        : root.hit.kind == "event" ? IconSet.CalendarDays
+        : IconSet.BookOpen;
+
+    // Explicit geometry rather than nested layouts: a layout inside a row
+    // would have to be told to stretch on one axis and to centre on the other,
+    // and Slint's `alignment` only speaks about the main axis — the two-line
+    // block ends up pinned to the top of the row. Numbers here are simpler.
+    Rectangle {
+        x: 10px;
+        y: (root.height - self.height) / 2;
+        width: 26px;
+        height: 26px;
+        border-radius: Theme.radius-sm;
+        background: root.tile-bg;
+
+        Icon {
+            icon: root.glyph;
+            size: 13px;
+            tint: root.tile-ink;
+            weight: 1.9;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    SelectableText {
+        x: 46px;
+        y: 7px;
+        width: root.width - 46px - (root.active ? 40px : 12px);
+        height: 17px;
+        text: root.hit.title;
+        font-size: Theme.text-body;
+        font-weight: 600;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+
+    SelectableText {
+        x: 46px;
+        y: 24px;
+        width: root.width - 46px - (root.active ? 40px : 12px);
+        height: 15px;
+        text: root.hit.subtitle;
+        font-size: Theme.text-caption;
+        color: Theme.text-3;
+        vertical-alignment: center;
+    }
+
+    if root.active : Rectangle {
+        x: root.width - 32px;
+        y: (root.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: Theme.radius-xs;
+        background: #ffffff14;
+        SelectableText {
+            // U+21B5 is missing from the bundled fallbacks and renders as a
+            // tofu box; the plain right arrow is in every face we ship.
+            text: "\u{2192}";
+            font-size: Theme.text-caption;
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activate(); }
+    }
+}
+
+export component Palette inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <string> query;
+    in property <[PaletteHit]> hits;
+    in-out property <int> active: 0;
+
+    callback dismiss;
+    callback changed-query(string);
+    callback activate(int);
+
+    width: 100%;
+    height: 100%;
+
+    // Backdrop. Slightly lighter than the modals': the palette is a quick
+    // stop, not a decision, and the page behind it should stay readable.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000066;
+        opacity: root.open ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-fast; }
+    }
+
+    ta := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.open;
+        clicked => {
+            // The panel swallows its own presses; anything outside it closes.
+            if self.mouse-x < panel.x
+                || self.mouse-x > panel.x + panel.width
+                || self.mouse-y < panel.y
+                || self.mouse-y > panel.y + panel.height {
+                root.dismiss();
+            }
+        }
+    }
+
+
+    // The panel is only as tall as it has to be: a 440px slab with three rows
+    // in it reads as a loading state, not a result.
+    property <length> list-h: min(352px, root.hits.length * 45px + 16px);
+    property <length> body-h: root.hits.length == 0 ? 150px : root.list-h;
+
+    panel := Rectangle {
+        // `visible`, not just opacity: an invisible panel still owns its
+        // hit areas, and a closed palette would keep eating clicks over
+        // the top half of every page.
+        visible: root.open;
+        width: min(560px, parent.width - 64px);
+        height: min(parent.height - 120px, 46px + 1px + root.body-h + 1px + 32px);
+        x: (parent.width - self.width) / 2;
+        y: max(56px, (parent.height - self.height) / 2 - 80px);
+
+        background: Theme.popover;
+        border-radius: Theme.radius-2xl;
+        border-width: 1px;
+        border-color: Theme.hairline-strong;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: #00000099;
+
+        opacity: root.open ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-fast; }
+
+        VerticalLayout {
+            spacing: 0px;
+
+            // ── Query ───────────────────────────────────────────────────────
+            Rectangle {
+                height: 46px;
+
+                Icon {
+                    x: 14px;
+                    y: (parent.height - self.height) / 2;
+                    icon: IconSet.BookOpen;
+                    size: 15px;
+                    tint: root.open ? Theme.accent-text : Theme.text-3;
+                    weight: 1.9;
+                }
+
+                if root.query == "" : Text {
+                    x: 40px;
+                    y: 0px;
+                    width: parent.width - 40px - 56px;
+                    height: parent.height;
+                    text: "Szukaj ocen, wiadomości, zadań, wydarzeń…";
+                    font-size: Theme.text-body;
+                    color: Theme.text-4;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                // No TextInput here on purpose. Slint's TextInput consumes
+                // Up and Down as caret movement even on a single line, so a
+                // real field would eat the one gesture a palette lives on.
+                // The query is typed into the focus scope below and drawn
+                // back out, caret included.
+                if root.query != "" : HorizontalLayout {
+                    x: 40px;
+                    y: 0px;
+                    width: parent.width - 40px - 56px;
+                    height: parent.height;
+                    spacing: 1px;
+                    alignment: start;
+
+                    Text {
+                        text: root.query;
+                        font-size: Theme.text-body;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        width: 1.5px;
+                        height: 15px;
+                        background: Theme.accent;
+                        visible: root.caret-on;
+                    }
+                }
+
+                Rectangle {
+                    x: parent.width - 12px - self.width;
+                    y: (parent.height - self.height) / 2;
+                    width: 34px;
+                    height: 18px;
+                    border-radius: Theme.radius-xs;
+                    background: #ffffff12;
+                    SelectableText {
+                        text: "Esc";
+                        font-size: 10px;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.hairline; }
+
+            // ── Results ─────────────────────────────────────────────────────
+            if root.hits.length == 0 : Rectangle {
+                height: root.body-h;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    SelectableText {
+                        text: root.query == "" ? "Zacznij pisać" : "Brak wyników";
+                        font-size: Theme.text-body;
+                        color: Theme.text-3;
+                        horizontal-alignment: center;
+                    }
+                    SelectableText {
+                        text: root.query == "" ? "Wpisz nazwę przedmiotu, nadawcę albo temat." : "Spróbuj krótszej frazy.";
+                        font-size: Theme.text-caption;
+                        color: Theme.text-4;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            if root.hits.length > 0 : ScrollView {
+                height: root.list-h;
+                // No +12 here: the rows layout already carries its own 6px
+                // padding, and inflating the viewport past the frame height
+                // pops a scrollbar in a list that fits.
+                viewport-height: rows.preferred-height;
+
+                rows := VerticalLayout {
+                    padding: 6px;
+                    spacing: 1px;
+                    for hit[idx] in root.hits : HitRow {
+                        hit: hit;
+                        active: idx == root.active;
+                        activate => { root.activate(idx); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.hairline; }
+
+            // ── Hints ───────────────────────────────────────────────────────
+            Rectangle {
+                height: 32px;
+
+                SelectableText {
+                    x: 12px;
+                    y: (parent.height - self.height) / 2;
+                    height: 14px;
+                    text: root.hits.length > 0 ? "\u{2191} \u{2193} wybór" : "";
+                    font-size: 10px;
+                    color: Theme.text-4;
+                    vertical-alignment: center;
+                }
+                SelectableText {
+                    x: 76px;
+                    y: (parent.height - self.height) / 2;
+                    height: 14px;
+                    text: root.hits.length > 0 ? "Enter otwiera" : "";
+                    font-size: 10px;
+                    color: Theme.text-4;
+                    vertical-alignment: center;
+                }
+                SelectableText {
+                    x: parent.width - 12px - 140px;
+                    width: 140px;
+                    y: (parent.height - self.height) / 2;
+                    height: 14px;
+                    horizontal-alignment: right;
+                    text: root.hits.length > 0 ? root.hits.length + (root.hits.length == 1 ? " wynik" : " wyników") : "";
+                    font-size: 10px;
+                    color: Theme.text-4;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // The caret blinks on its own clock; a palette that stops blinking reads
+    // as frozen.
+    property <bool> caret-on: true;
+    Timer {
+        interval: 530ms;
+        running: root.open;
+        triggered => { root.caret-on = !root.caret-on; }
+    }
+}

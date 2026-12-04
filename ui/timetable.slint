@@ -299,7 +299,7 @@ export component TimetableView inherits Rectangle {
 
     background: Theme.bg-gradient;
 
-    property <bool> overlay-open: false;
+    in-out property <bool> overlay-open: false;
     property <UIGridCell> selected-cell;
 
     // Fixed grid geometry. Every row used to distribute the width among its own

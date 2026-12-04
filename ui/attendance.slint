@@ -210,6 +210,61 @@ component StatRow {
     }
 }
 
+// ── Risk banner ─────────────────────────────────────────────────────────
+// One line, one colour: red when the 50% line has been crossed, amber when
+// a subject is close to it. Never both — two warnings side by side cancel
+// each other out.
+component RiskBanner inherits Card {
+    in property <bool> danger: true;
+    in property <string> title;
+    in property <string> body;
+
+    property <color> tone: root.danger ? Theme.danger : Theme.warning;
+
+    background: root.tone.with-alpha(0.10);
+    border-color: root.tone.with-alpha(0.35);
+
+    HorizontalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-3;
+        alignment: start;
+
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: Theme.radius-sm;
+            background: root.tone.with-alpha(0.18);
+
+            Icon {
+                icon: IconSet.TriangleAlert;
+                size: 14px;
+                tint: root.tone;
+                weight: 2.0;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.title;
+                font-size: Theme.text-body;
+                font-weight: 600;
+                color: root.tone;
+            }
+            Text {
+                text: root.body;
+                font-size: Theme.text-caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 // ── View ────────────────────────────────────────────────────────────────────
 
 export component AttendanceView inherits Rectangle {
@@ -217,6 +272,9 @@ export component AttendanceView inherits Rectangle {
     in property <[UIAttendanceSubject]> stats;
     in property <string> frequency_str;
     in property <string> semester_name: "Semestr 1";
+    in property <int> risk-count: 0;
+    in property <string> risk-text: "";
+    in property <string> near-text: "";
 
     property <int> active-tab: 0;
 
@@ -310,6 +368,19 @@ export component AttendanceView inherits Rectangle {
                         Rectangle { vertical-stretch: 1; }
                     }
                 }
+            }
+
+            // ── Nieklasyfikacja ─────────────────────────────────────────────
+            if root.risk-count > 0 : RiskBanner {
+                danger: true;
+                title: "Zagrożenie nieklasyfikacją";
+                body: root.risk-text;
+            }
+
+            if root.risk-count == 0 && root.near-text != "" : RiskBanner {
+                danger: false;
+                title: "Blisko progu nieklasyfikacji";
+                body: root.near-text;
             }
 
             // ── List ─────────────────────────────────────────────────────────

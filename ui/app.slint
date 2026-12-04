@@ -15,10 +15,21 @@ import { EventsView, UIEvent } from "events.slint";
 import { SettingsView } from "settings.slint";
 import { TitleBar } from "titlebar.slint";
 import { ToastCard } from "toast.slint";
+import { Palette, PaletteHit } from "palette.slint";
 
 export component MainWindow inherits Window {
     title: "Librus Desktop";
     icon: @image-url("../icon.png");
+
+    // A jump request is consumed by the page it points at. Leaving the grades
+    // page clears it, otherwise opening Oceny from the sidebar would scroll to
+    // whatever the last palette hit was, forever.
+    changed active-page => {
+        if (root.active-page != 3) {
+            root.grades-focus-index = -1;
+            root.grades-focus-tick = 0;
+        }
+    }
 
     // The caption is drawn by `titlebar.slint`; `src/platform.rs` answers the
     // Win32 hit-test so dragging and edge resizing stay native.
@@ -34,6 +45,10 @@ export component MainWindow inherits Window {
     // Shell state
     in-out property <bool> is-maximized: false;
     in-out property <string> window-subtitle: "";
+    /// Non-empty when the refresh fell back to cached payloads. The text is
+    /// built in Rust (`cache::stale_note`) so the date formatting and the
+    /// Polish plural live in one place.
+    in-out property <string> offline-note: "";
     in-out property <int> unread-count: 0;
     callback window-minimize();
     callback window-maximize();
@@ -90,6 +105,17 @@ export component MainWindow inherits Window {
     in-out property <[UISubjectGrades]> grades-list;
     in-out property <int> grades-semester: 2;
 
+    // Summary card: the numbers are formatted in Rust, because Slint has no
+    // decimal formatting and "4.5" where the page expects "4.50" reads wrong.
+    in-out property <string> summary-average: "—";
+    in-out property <string> summary-count: "";
+    in-out property <string> needed-value: "—";
+    in-out property <string> needed-note: "";
+    in-out property <color> needed-tone: #4fa8ff;
+    in-out property <int> grades-target: 1;
+    callback summary-request(int, int);
+    callback export-csv();
+
     // Announcements properties
     in-out property <[UIAnnouncement]> announcements-list;
 
@@ -106,10 +132,19 @@ export component MainWindow inherits Window {
     in-out property <[UIAttendance]> attendances_list;
     in-out property <[UIAttendanceSubject]> attendance_stats;
     in-out property <string> attendance_frequency;
+    // Nieklasyfikacja: the 50% line from the school statute, plus a heads-up
+    // for subjects that are close to it.
+    in-out property <int> attendance_risk_count: 0;
+    in-out property <string> attendance_risk_text: "";
+    in-out property <string> attendance_near_text: "";
     callback request-attendances();
 
     // Messages properties
     in-out property <[UIMessage]> messages-list;
+    /// `messages-list` after the search box and the unread toggle.
+    in-out property <[UIMessage]> visible-messages-list;
+    in-out property <string> messages-search: "";
+    in-out property <bool> messages-unread-only: false;
     in-out property <string> selected-message-body: "";
     in-out property <bool> showing-details: false;
     in-out property <bool> messages-loading: false;
@@ -119,17 +154,48 @@ export component MainWindow inherits Window {
     callback request-messages();
     callback request-message-details(int);
     callback retry-messages();
+    callback filter-messages(string, bool);
     callback download-attachment(string, string, string);
     callback open-downloads-folder();
 
     // Homework properties
     in-out property <[UIHomework]> homework-list;
+    in-out property <int> homework-done-count: 0;
     callback request-homework();
+    callback export-ics();
+    callback homework-done-toggled(int, bool);
 
     // Events properties
     in-out property <[UIEvent]> events-upcoming;
     in-out property <[UIEvent]> events-today;
     in-out property <[UIEvent]> events-past;
+
+    // Dialogs owned by a child view. The flag has to live here as well so
+    // Escape can close them — a key handler cannot reach into a child's
+    // private property.
+    in-out property <bool> grades-detail-open: false;
+    in-out property <bool> grades-simulate-open: false;
+    in-out property <bool> timetable-modal-open: false;
+
+    // Where Ctrl+K wants the grades page to land. The index is a row in
+    // `grades-list`; the tick exists only so the same index can be requested
+    // twice in a row.
+    in-out property <int> grades-focus-index: -1;
+    in-out property <int> grades-focus-tick: 0;
+
+    // Ctrl+K. The hits are built in Rust from the models the views already
+    // hold, so the palette never has to own a second copy of the data.
+    in-out property <bool> palette-open: false;
+    in-out property <string> palette-query: "";
+    in-out property <[PaletteHit]> palette-hits;
+    in-out property <int> palette-active: 0;
+    callback palette-search(string);
+    callback palette-backspace();
+
+    // Shell integration, driven from Ustawienia.
+    in-out property <bool> autostart: false;
+    in-out property <bool> start-minimized: false;
+    callback apply-prefs(bool, bool);
 
     // Synergia credentials dialog
     in-out property <bool> show-synergia-dialog: false;
@@ -147,39 +213,113 @@ export component MainWindow inherits Window {
     preferred-width: 1600px;
     preferred-height: 1000px;
 
-    callback add-simulated-grade(int, string, float);
+    callback add-simulated-grade(int, string, float, int);
 
     // ── Keyboard ────────────────────────────────────────────────────────────
     // The whole shell lives inside one focus scope. Slint gives a key to the
     // focused element first and only then lets it bubble to the ancestors,
     // which is exactly what is wanted here: a letter typed into the login form
     // stays in the form, while Ctrl+R is nobody's business but ours.
-    FocusScope {
+    shell := FocusScope {
         init => { self.focus(); }
 
         key-pressed(event) => {
+            // While the palette is up it owns the keyboard. It is handled here
+            // rather than inside the palette because Slint will not move the
+            // focus into a panel it has not drawn yet, and a palette that
+            // cannot receive a keystroke is decoration.
+            if (root.palette-open) {
+                if (event.text == "\u{1b}") { root.palette-open = false; shell.focus(); return accept; }
+                if (event.text == Key.UpArrow) {
+                    root.palette-active = root.palette-active <= 0
+                        ? max(0, root.palette-hits.length - 1)
+                        : root.palette-active - 1;
+                    return accept;
+                }
+                if (event.text == Key.DownArrow) {
+                    root.palette-active = root.palette-active >= root.palette-hits.length - 1
+                        ? 0
+                        : root.palette-active + 1;
+                    return accept;
+                }
+                if (event.text == Key.Return || event.text == "\n") {
+                    root.palette-open = false;
+                    if (root.palette-active >= 0 && root.palette-active < root.palette-hits.length) {
+                        root.active-page = root.palette-hits[root.palette-active].page;
+                        // Same landing as a click on the row. Enter and the
+                        // mouse have to agree, or the keyboard path silently
+                        // skips the part that makes the jump a jump.
+                        if (root.palette-hits[root.palette-active].page == 3) {
+                            root.grades-focus-index = root.palette-hits[root.palette-active].target;
+                            root.grades-focus-tick = root.grades-focus-tick + 1;
+                        }
+                    }
+                    shell.focus();
+                    return accept;
+                }
+                if (event.text == "\u{8}") { root.palette-backspace(); return accept; }
+                if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && event.text != "") {
+                    root.palette-query = root.palette-query + event.text;
+                    root.palette-active = 0;
+                    root.palette-search(root.palette-query);
+                    return accept;
+                }
+                return reject;
+            }
+
+            // Ctrl+letter arrives with the *uppercase* character in `text`:
+            // the key is reported by its label, not by what the modifier would
+            // have typed. Comparing against "r" alone matched nothing and the
+            // shortcuts were dead — every one of them, silently.
             if (event.modifiers.control) {
-                if (event.text == "r") {
+                if (event.text == "r" || event.text == "R") {
                     root.request-refresh();
                     return accept;
                 }
-                // Ctrl+1..9 walks the sidebar in its own order.
+                // Available from every page, the dashboard included: that is
+                // where "where was that message" is most often asked, and a
+                // shortcut that silently does nothing on the first screen is
+                // worse than one that does not exist.
+                if (event.text == "k" || event.text == "K") {
+                    // Every open starts from a clean slate: an empty query
+                    // shows the most recent items, which is what "I forgot
+                    // the exact name" needs.
+                    if (root.palette-open) {
+                        root.palette-open = false;
+                        shell.focus();
+                    } else {
+                        root.palette-query = "";
+                        root.palette-active = 0;
+                        root.palette-search("");
+                        root.palette-open = true;
+                    }
+                    return accept;
+                }
+                // Ctrl+1..9 follows the sidebar top to bottom, not the page
+                // numbers: the ids were handed out in the order the pages were
+                // written, and Frekwencja, Zadania and Ogłoszenia came later, so
+                // 5, 7 and 4 sit fourth, fifth and sixth. Numbering the
+                // shortcuts off the ids would make them skip around.
                 if (root.active-page != 0) {
-                    if (event.text == "1") { root.active-page = 1; return accept; }
-                    if (event.text == "2") { root.active-page = 2; return accept; }
-                    if (event.text == "3") { root.active-page = 3; return accept; }
-                    if (event.text == "4") { root.active-page = 4; return accept; }
-                    if (event.text == "5") { root.active-page = 5; return accept; }
-                    if (event.text == "6") { root.active-page = 6; return accept; }
-                    if (event.text == "7") { root.active-page = 7; return accept; }
-                    if (event.text == "8") { root.active-page = 8; return accept; }
-                    if (event.text == "9") { root.active-page = 9; return accept; }
+                    if (event.text == "1") { root.active-page = 1; return accept; } // Pulpit
+                    if (event.text == "2") { root.active-page = 2; return accept; } // Plan zajęć
+                    if (event.text == "3") { root.active-page = 3; return accept; } // Oceny
+                    if (event.text == "4") { root.active-page = 5; return accept; } // Frekwencja
+                    if (event.text == "5") { root.active-page = 7; return accept; } // Zadania domowe
+                    if (event.text == "6") { root.active-page = 4; return accept; } // Ogłoszenia
+                    if (event.text == "7") { root.active-page = 6; return accept; } // Wiadomości
+                    if (event.text == "8") { root.active-page = 8; return accept; } // Terminarz
+                    if (event.text == "9") { root.active-page = 9; return accept; } // Ustawienia
                 }
             }
             // Escape backs out of whatever is open, innermost first.
             if (event.text == "\u{1b}") {
+                if (root.palette-open) { root.palette-open = false; return accept; }
                 if (root.show-update-dialog) { root.show-update-dialog = false; return accept; }
                 if (root.show-synergia-dialog) { root.show-synergia-dialog = false; return accept; }
+                if (root.grades-detail-open) { root.grades-detail-open = false; return accept; }
+                if (root.grades-simulate-open) { root.grades-simulate-open = false; return accept; }
+                if (root.timetable-modal-open) { root.timetable-modal-open = false; return accept; }
                 if (root.showing-details) { root.showing-details = false; return accept; }
             }
             reject
@@ -197,6 +337,52 @@ export component MainWindow inherits Window {
                 minimize => { root.window-minimize(); }
                 maximize => { root.window-maximize(); }
                 close => { root.window-close(); }
+            }
+
+            // Shown only when at least one payload this refresh came off the
+            // disk instead of the network. Absolute geometry rather than a
+            // layout: `alignment` speaks about the main axis only, and this
+            // bar has three things to place on two axes.
+            if root.offline-note != "" : Rectangle {
+                height: 30px;
+                background: Theme.warning.with-alpha(0.10);
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.warning.with-alpha(0.30);
+                }
+
+                Icon {
+                    x: Theme.space-4;
+                    y: (parent.height - self.height) / 2;
+                    icon: IconSet.WifiOff;
+                    size: 14px;
+                    tint: Theme.warning;
+                    weight: 1.9;
+                }
+
+                Text {
+                    x: Theme.space-4 + 22px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width - Theme.space-4 - 22px - 118px;
+                    text: root.offline-note;
+                    font-size: Theme.text-small;
+                    color: Theme.warning;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                Button {
+                    x: parent.width - 100px;
+                    y: (parent.height - self.height) / 2;
+                    width: 88px;
+                    label: "Odśwież";
+                    kind: ButtonKind.secondary;
+                    small: true;
+                    clicked => { root.request-refresh(); }
+                }
             }
 
             HorizontalLayout {
@@ -249,17 +435,32 @@ export component MainWindow inherits Window {
                     day-headers: timetable-day-headers;
                     week-range: timetable-week-range;
                     today-col-index: timetable-today-col;
+                    overlay-open <=> root.timetable-modal-open;
                     prev-week => { request-prev-week(); }
                     next-week => { request-next-week(); }
                 }
 
                 if active-page == 3 : GradesView {
                     subjects: grades-list;
+                    focus-index: root.grades-focus-index;
+                    focus-tick: root.grades-focus-tick;
                     semester-index <=> root.grades-semester;
+                    detail-open <=> root.grades-detail-open;
+                    simulate-open <=> root.grades-simulate-open;
+                    summary-average: root.summary-average;
+                    summary-count: root.summary-count;
+                    needed-value: root.needed-value;
+                    needed-note: root.needed-note;
+                    needed-tone: root.needed-tone;
+                    target-index <=> root.grades-target;
                     back => { active-page = 1; }
-                    add-simulated-grade(idx, val, weight) => {
-                        root.add-simulated-grade(idx, val, weight);
+                    add-simulated-grade(idx, val, weight, semester) => {
+                        root.add-simulated-grade(idx, val, weight, semester);
                     }
+                    summary-request(semester, target) => {
+                        root.summary-request(semester, target);
+                    }
+                    export-csv => { root.export-csv(); }
                 }
 
                 if active-page == 4 : AnnouncementsView {
@@ -271,10 +472,16 @@ export component MainWindow inherits Window {
                     attendances: attendances_list;
                     frequency-str: attendance-frequency;
                     stats: attendance_stats;
+                    risk-count: attendance_risk_count;
+                    risk-text: attendance_risk_text;
+                    near-text: attendance_near_text;
                 }
 
                 if active-page == 6 : MessagesView {
                     messages: messages-list;
+                    visible-messages: visible-messages-list;
+                    search <=> root.messages-search;
+                    unread-only <=> root.messages-unread-only;
                     loading: messages-loading;
                     error: messages-error;
                     selected-message-body: selected-message-body;
@@ -294,18 +501,24 @@ export component MainWindow inherits Window {
                     close-details() => {
                         root.showing-details = false;
                     }
+                    filter-changed(query, unread-only) => {
+                        root.filter-messages(query, unread-only);
+                    }
                     back => { active-page = 1; }
                 }
 
                 if active-page == 7 : HomeworkView {
                     homework-list: homework-list;
+                    done-count: homework-done-count;
                     back => { active-page = 1; }
+                    homework-done-toggled(id, done) => { root.homework-done-toggled(id, done); }
                 }
 
                 if active-page == 8 : EventsView {
                     upcoming-events: events-upcoming;
                     today-events: events-today;
                     past-events: events-past;
+                    export-ics => { root.export-ics(); }
                 }
 
                 if active-page == 9 : SettingsView {
@@ -327,6 +540,9 @@ export component MainWindow inherits Window {
                     jd-prefer-metro: jd-prefer-metro;
                     jd-preferred-lines: jd-preferred-lines;
                     save-status: jd-save-status;
+                    autostart: root.autostart;
+                    start-minimized: root.start-minimized;
+                    prefs-changed(a, m) => { root.apply-prefs(a, m); }
                     save-settings => {
                         root.save-jakdojade-settings(
                             self.jd-enabled,
@@ -420,7 +636,46 @@ export component MainWindow inherits Window {
             }
             }
         }
+
+        // Above the shell: the palette is the last thing drawn and the first
+        // thing to take a click. It lives *inside* the focus scope on purpose —
+        // as a sibling it grabbed the focus at startup and every shortcut in
+        // the app went dead, because nothing ever handed it back.
+        Palette {
+            open: root.palette-open;
+            query <=> root.palette-query;
+            hits: root.palette-hits;
+            active <=> root.palette-active;
+
+            dismiss => {
+                root.palette-open = false;
+                // The palette's text field still owns the focus after it closes,
+                // and a hidden text field swallows every shortcut. Hand the focus
+                // back to the shell.
+                shell.focus();
+            }
+            changed-query(q) => {
+                root.palette-active = 0;
+                root.palette-search(q);
+            }
+
+            activate(i) => {
+                root.palette-open = false;
+                shell.focus();
+                if (i >= 0 && i < root.palette-hits.length) {
+                    root.active-page = root.palette-hits[i].page;
+                    // Bumping the tick is what makes the same hit fire twice in
+                    // a row: the index alone does not change, so a plain
+                    // `changed` on it would ignore the second Enter.
+                    if (root.palette-hits[i].page == 3) {
+                        root.grades-focus-index = root.palette-hits[i].target;
+                        root.grades-focus-tick = root.grades-focus-tick + 1;
+                    }
+                }
+            }
+        }
     }
+
 }
 
 // ── Tray flyout ─────────────────────────────────────────────────────────────

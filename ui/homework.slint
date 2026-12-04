@@ -10,66 +10,125 @@ export struct UIHomework {
     date: string,
     category: string,
     author: string,
+    done: bool,
+}
+
+// Librus has no concept of "done" — the list is a wish list, not a checklist.
+// The tick lives in the local state file, keyed by homework id, so it survives
+// a refresh, a restart and a logout.
+component Checkbox inherits Rectangle {
+    in property <bool> checked: false;
+    callback toggled;
+
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    background: root.checked ? Theme.accent : transparent;
+    border-width: 1.5px;
+    border-color: root.checked ? Theme.accent : (ta.has-hover ? Theme.text-3 : #ffffff33);
+    animate background { duration: Theme.motion-fast; }
+    animate border-color { duration: Theme.motion-fast; }
+
+    Icon {
+        icon: IconSet.Check;
+        size: 11px;
+        tint: white;
+        weight: 2.4;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        opacity: root.checked ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-fast; }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
 }
 
 component HomeworkRow {
     in property <UIHomework> homework;
     in property <bool> last: false;
+    callback toggle-done;
 
-    VerticalLayout {
-        spacing: Theme.space-2;
+    HorizontalLayout {
+        spacing: Theme.space-3;
+        alignment: start;
 
-        HorizontalLayout {
-            spacing: Theme.space-2;
+        // Nudged down so the box lines up with the first line of the title,
+        // not with the middle of the whole block.
+        VerticalLayout {
+            padding-top: 1px;
             alignment: start;
+            Checkbox {
+                checked: root.homework.done;
+                toggled => { root.toggle-done(); }
+            }
+        }
 
-            SelectableText {
-                text: root.homework.subject;
-                font-size: Theme.text-body-lg;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.space-2;
+
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                alignment: start;
+
+                SelectableText {
+                    text: root.homework.subject;
+                    font-size: Theme.text-body-lg;
+                    font-weight: 600;
+                    color: root.homework.done ? Theme.text-4 : Theme.text;
+                    vertical-alignment: center;
+                    animate color { duration: Theme.motion-fast; }
+                }
+
+                if root.homework.category != "" : Badge {
+                    label: root.homework.category;
+                    tone: Theme.text-3;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                SelectableText {
+                    text: root.homework.date;
+                    font-size: Theme.text-caption;
+                    font-weight: 600;
+                    color: root.homework.done ? Theme.text-4 : Theme.accent-text;
+                    vertical-alignment: center;
+                    animate color { duration: Theme.motion-fast; }
+                }
             }
 
-            if root.homework.category != "" : Badge {
-                label: root.homework.category;
-                tone: Theme.text-3;
+            SelectableText {
+                text: root.homework.content;
+                font-size: Theme.text-body;
+                color: root.homework.done ? Theme.text-4 : Theme.text-2;
+                wrap: word-wrap;
+                animate color { duration: Theme.motion-fast; }
             }
 
-            Rectangle { horizontal-stretch: 1; }
-
-            SelectableText {
-                text: root.homework.date;
+            if root.homework.author != "" : SelectableText {
+                text: "Dodał(a): " + root.homework.author;
                 font-size: Theme.text-caption;
-                font-weight: 600;
-                color: Theme.accent-text;
-                vertical-alignment: center;
+                color: Theme.text-4;
             }
-        }
 
-        SelectableText {
-            text: root.homework.content;
-            font-size: Theme.text-body;
-            color: Theme.text-2;
-            wrap: word-wrap;
-        }
-
-        if root.homework.author != "" : SelectableText {
-            text: "Dodał(a): " + root.homework.author;
-            font-size: Theme.text-caption;
-            color: Theme.text-4;
-        }
-
-        if !root.last : Rectangle {
-            height: 1px;
-            background: Theme.hairline-soft;
+            if !root.last : Rectangle {
+                height: 1px;
+                background: Theme.hairline-soft;
+            }
         }
     }
 }
 
 export component HomeworkView inherits Rectangle {
     in property <[UIHomework]> homework-list;
+    // Set from Rust: Slint 1.9 has no filter/reduce over arrays, so the count
+    // is computed where the set of done ids already lives.
+    in property <int> done-count: 0;
     callback back();
+    callback homework-done-toggled(int, bool);
 
     background: Theme.bg-gradient;
 
@@ -77,7 +136,9 @@ export component HomeworkView inherits Rectangle {
         PageBody {
             PageHeader {
                 title: "Zadania domowe";
-                subtitle: root.homework-list.length == 1 ? "1 zadanie" : root.homework-list.length + " zadań";
+                subtitle: root.done-count > 0
+                    ? root.done-count + " z " + root.homework-list.length + " zrobione"
+                    : (root.homework-list.length == 1 ? "1 zadanie" : root.homework-list.length + " zadań");
             }
 
             if root.homework-list.length == 0 : Card {
@@ -100,6 +161,7 @@ export component HomeworkView inherits Rectangle {
                     for hw[idx] in root.homework-list : HomeworkRow {
                         homework: hw;
                         last: idx == root.homework-list.length - 1;
+                        toggle-done => { root.homework-done-toggled(hw.id, !hw.done); }
                     }
                 }
             }

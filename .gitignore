@@ -5,6 +5,9 @@
 /szkolny-android
 *.log
 *.json
+# Parser fixtures are test data, not local state. Without this the golden-file
+# tests pass on the machine that recorded them and fail on a fresh clone.
+!/tests/fixtures/*.json
 
 
 /.workbuddy-ai

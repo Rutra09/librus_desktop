@@ -44,6 +44,10 @@ const MARGIN: f32 = 16.0;
 pub enum Kind {
     Grade = 0,
     Message = 1,
+    /// A finished action — an export written, a file saved. Neutral accent
+    /// rather than the green of an incoming message: it is not news, it is a
+    /// receipt.
+    Done = 2,
 }
 
 #[derive(Clone, Copy)]

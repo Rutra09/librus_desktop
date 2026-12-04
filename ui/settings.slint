@@ -9,9 +9,11 @@ component SwitchRow {
     in property <bool> checked: false;
     callback toggled(bool);
 
+    // No `alignment: start`: it pins every child to its preferred width, which
+    // left the switch floating in the middle of the row instead of sitting on
+    // the right edge where a switch belongs.
     HorizontalLayout {
         spacing: Theme.space-4;
-        alignment: start;
         padding-top: Theme.space-1;
         padding-bottom: Theme.space-1;
 
@@ -67,7 +69,12 @@ export component SettingsView inherits Rectangle {
     in-out property <string> save-status: "";
     in-out property <bool> show-advanced: false;
 
+    in-out property <bool> autostart: false;
+    in-out property <bool> start-minimized: false;
+    in-out property <bool> autostart-busy: false;
+
     callback save-settings();
+    callback prefs-changed(bool, bool);
 
     ScrollView {
         PageBody {
@@ -76,7 +83,77 @@ export component SettingsView inherits Rectangle {
 
             PageHeader {
                 title: "Ustawienia";
-                subtitle: "Dojazd do szkoły i preferencje";
+                subtitle: "System, dojazd do szkoły i preferencje";
+            }
+
+            // ── System ───────────────────────────────────────────────────────
+            Card {
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: Theme.radius-lg;
+                            background: #ffffff14;
+                            Icon {
+                                icon: IconSet.Power;
+                                size: 16px;
+                                tint: Theme.text-2;
+                                weight: 1.75;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 1px;
+                            horizontal-stretch: 1;
+                            SelectableText {
+                                text: "System";
+                                font-size: Theme.text-title;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            SelectableText {
+                                text: "Jak aplikacja zachowuje się po zalogowaniu do Windows.";
+                                font-size: Theme.text-caption;
+                                color: Theme.text-3;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Divider {}
+
+                    SwitchRow {
+                        label: "Uruchamiaj przy logowaniu";
+                        hint: "Skrót trafia do HKCU\\…\\Run — bez uprawnień administratora.";
+                        checked: root.autostart;
+                        toggled(v) => {
+                            root.autostart = v;
+                            root.prefs-changed(root.autostart, root.start-minimized);
+                        }
+                    }
+
+                    SwitchRow {
+                        label: "Startuj w zasobniku";
+                        hint: root.autostart
+                            ? "Okno zostaje ukryte, zostaje tylko ikona przy zegarze."
+                            : "Wymaga włączonego uruchamiania przy logowaniu.";
+                        checked: root.start-minimized && root.autostart;
+                        toggled(v) => {
+                            if (root.autostart) {
+                                root.start-minimized = v;
+                                root.prefs-changed(root.autostart, root.start-minimized);
+                            }
+                        }
+                    }
+                }
             }
 
             // ── Commute ──────────────────────────────────────────────────────

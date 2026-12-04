@@ -1,7 +1,13 @@
 pub mod api;
 pub mod app_state;
+pub mod attendance;
+pub mod cache;
+pub mod csv;
+pub mod grades_math;
+pub mod ics;
 pub mod perf;
 pub mod platform;
+pub mod search;
 pub mod session;
 pub mod store;
 pub mod updater;

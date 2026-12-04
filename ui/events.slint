@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Card, Badge, PageBody, PageHeader, Segmented, EmptyState, SelectableText } from "kit.slint";
+import { Icon, Card, Badge, PageBody, PageHeader, Segmented, EmptyState, SelectableText, Button, ButtonKind } from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIEvent {
@@ -88,6 +88,7 @@ export component EventsView inherits Rectangle {
     in property <[UIEvent]> upcoming-events;
     in property <[UIEvent]> today-events;
     in property <[UIEvent]> past-events;
+    callback export-ics();
 
     property <int> active-tab: 0;
     property <[UIEvent]> current-events: root.active-tab == 0 ? root.upcoming-events : root.active-tab == 1 ? root.today-events : root.past-events;
@@ -100,11 +101,31 @@ export component EventsView inherits Rectangle {
                 title: "Terminarz";
                 subtitle: "Sprawdziany, wydarzenia i terminy";
 
-                Segmented {
-                    width: 300px;
-                    items: ["Nadchodzące (" + root.upcoming-events.length + ")", "Dzisiaj (" + root.today-events.length + ")", "Minione (" + root.past-events.length + ")"];
-                    current: root.active-tab;
-                    changed(i) => { root.active-tab = i; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Without this the cluster claims the leftover width and the
+                    // button stretches into a bar across the whole header.
+                    horizontal-stretch: 0;
+
+                    Segmented {
+                        width: 300px;
+                        items: ["Nadchodzące (" + root.upcoming-events.length + ")", "Dzisiaj (" + root.today-events.length + ")", "Minione (" + root.past-events.length + ")"];
+                        current: root.active-tab;
+                        changed(i) => { root.active-tab = i; }
+                    }
+
+                    // Imported once into a phone calendar, the terminarz is
+                    // there without the app running — which is the whole point
+                    // of having a calendar on a phone.
+                    Button {
+                        label: "Eksportuj";
+                        width: 118px;
+                        kind: ButtonKind.secondary;
+                        with-icon: true;
+                        icon: IconSet.CalendarPlus;
+                        enabled: root.upcoming-events.length + root.today-events.length > 0;
+                        clicked => { root.export-ics(); }
+                    }
                 }
             }
 

@@ -322,8 +322,15 @@ export component Segmented inherits Rectangle {
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
+                    // `current` is owned by whoever instantiated the control,
+                    // never by the control. Writing to it here looked harmless
+                    // and was not: the write breaks the `current:` binding the
+                    // parent installed, so from that click onwards the pill
+                    // followed its own copy of the value and ignored every
+                    // later change from the parent. Every call site already
+                    // binds `current` to state and handles `changed`, so the
+                    // round trip through the owner is all that is needed.
                     if root.current != idx {
-                        root.current = idx;
                         root.changed(idx);
                     }
                 }

@@ -1,0 +1,76 @@
+{
+  "Timetable": {
+    "2026-12-01": [
+      [
+        {
+          "Id": 9001,
+          "LessonNo": 1,
+          "HourFrom": "08:00",
+          "HourTo": "08:45",
+          "Subject": { "Id": 12 },
+          "Teacher": { "Id": 34 },
+          "Classroom": { "Id": 56 },
+          "IsCanceled": false,
+          "IsSubstitutionClass": false
+        }
+      ],
+      [
+        {
+          "Id": 9002,
+          "LessonNo": "2",
+          "HourFrom": "08:55",
+          "HourTo": "09:40",
+          "Subject": { "Id": 15 },
+          "Teacher": { "Id": 34 },
+          "Classroom": { "Id": 57 },
+          "IsCanceled": false,
+          "IsSubstitutionClass": true,
+          "OrgSubject": { "Id": 12 },
+          "OrgTeacher": { "Id": 41 },
+          "OrgLessonNo": 2
+        }
+      ],
+      [],
+      [
+        {
+          "Id": 9003,
+          "LessonNo": 4,
+          "HourFrom": "10:45",
+          "HourTo": "11:30",
+          "Subject": { "Id": 12 },
+          "Teacher": { "Id": 41 },
+          "Classroom": { "Id": 56 },
+          "IsCanceled": true,
+          "IsSubstitutionClass": false
+        }
+      ]
+    ],
+    "2026-12-02": [
+      [
+        {
+          "Id": 9004,
+          "LessonNo": 1,
+          "HourFrom": "08:00",
+          "HourTo": "08:45",
+          "Subject": { "Id": 19 },
+          "Teacher": { "Id": 52 },
+          "Classroom": { "Id": 60 },
+          "IsCanceled": false,
+          "IsSubstitutionClass": false
+        },
+        {
+          "Id": 9005,
+          "LessonNo": 1,
+          "HourFrom": "08:00",
+          "HourTo": "08:45",
+          "Subject": { "Id": 20 },
+          "Teacher": { "Id": 53 },
+          "Classroom": { "Id": 61 },
+          "IsCanceled": false,
+          "IsSubstitutionClass": false
+        }
+      ]
+    ],
+    "2026-12-06": []
+  }
+}

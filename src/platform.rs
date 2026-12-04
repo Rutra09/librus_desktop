@@ -313,6 +313,88 @@ mod imp {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Save dialog
+// ---------------------------------------------------------------------------
+//
+// `GetSaveFileNameW` rather than a file-picker crate: the whole thing is one
+// struct and one call, and it renders in the OS language with the OS's own
+// places bar. It blocks, which is correct for a modal — the dialog runs its own
+// message loop, so the window behind it keeps repainting.
+
+/// Ask the user where to write a file. `None` means the dialog was cancelled.
+///
+/// `filter` uses the Win32 shape: `"Opis (*.ics)\0*.ics\0\0"` — pairs of
+/// description and pattern, terminated by an empty pair.
+#[cfg(windows)]
+pub fn pick_save_path(
+    owner: Option<isize>,
+    title: &str,
+    default_name: &str,
+    filter: &str,
+    default_ext: &str,
+) -> Option<std::path::PathBuf> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Controls::Dialogs::{
+        GetSaveFileNameW, OPENFILENAMEW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+    };
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    // The dialog writes the chosen path back into this buffer, so it has to
+    // outlive the call and start out holding the suggested name.
+    let mut buffer = vec![0u16; 1024];
+    let seed = wide(default_name);
+    let seed_len = seed.len().min(buffer.len());
+    buffer[..seed_len].copy_from_slice(&seed[..seed_len]);
+
+    let filter_w = wide(filter);
+    let title_w = wide(title);
+    let ext_w = wide(default_ext);
+
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner.map(|h| HWND(h as *mut _)).unwrap_or_default(),
+        lpstrFilter: PCWSTR(filter_w.as_ptr()),
+        lpstrFile: PWSTR(buffer.as_mut_ptr()),
+        nMaxFile: buffer.len() as u32,
+        lpstrTitle: PCWSTR(title_w.as_ptr()),
+        lpstrDefExt: PCWSTR(ext_w.as_ptr()),
+        // NOCHANGEDIR matters: without it the dialog leaves the process CWD
+        // somewhere in the user's folders, and a later relative path resolves
+        // against the wrong place.
+        Flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+
+    let ok = unsafe { GetSaveFileNameW(&mut ofn) };
+    if !ok.as_bool() {
+        return None;
+    }
+
+    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    if len == 0 {
+        return None;
+    }
+    Some(std::path::PathBuf::from(String::from_utf16_lossy(
+        &buffer[..len],
+    )))
+}
+
+#[cfg(not(windows))]
+pub fn pick_save_path(
+    _owner: Option<isize>,
+    _title: &str,
+    _default_name: &str,
+    _filter: &str,
+    _default_ext: &str,
+) -> Option<std::path::PathBuf> {
+    None
+}
+
 #[cfg(windows)]
 pub use imp::*;
 

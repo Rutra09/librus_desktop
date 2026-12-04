@@ -15,6 +15,10 @@ export struct UIGrade {
 }
 
 export struct UISubjectGrades {
+    /// Librus subject id. The simulated-grade path needs it: the list is sorted
+    /// by name here and the id map in Rust is sorted separately, so an index
+    /// from this list does not address the same subject over there.
+    id: int,
     subject_name: string,
     average: string,
     grades: [UIGrade],
@@ -61,17 +65,43 @@ component GradeBadge inherits Rectangle {
 
 // ── Subject row ──────────────────────────────────────────────────────────────
 
-component SubjectRow {
+component SubjectRow inherits Rectangle {
     in property <UISubjectGrades> subject;
     in property <int> semester: 2;
     in property <bool> last: false;
+    in property <bool> highlighted: false;
+    in property <length> row-height: 76px;
     callback grade-clicked(UIGrade);
     callback add-requested;
 
     property <[UIGrade]> grades: root.semester == 1 ? root.subject.grades-s1 : root.subject.grades-s2;
     property <string> avg: root.semester == 1 ? root.subject.average-s1 : root.subject.average-s2;
 
+    // A fixed height, and it is load-bearing: the page scrolls to a row by
+    // multiplying the index by a step, and a row that grew by sixteen pixels
+    // whenever a subject had no grades would put every row after it one step
+    // off — which is exactly the kind of half-working jump this replaces.
+    height: root.row-height;
+    border-radius: Theme.radius-sm;
+    background: root.highlighted ? Theme.accent.with-alpha(0.14) : transparent;
+    animate background { duration: Theme.motion; easing: Theme.ease-standard; }
+
+    // A tint alone at 14% disappears on a dark card, so the jump also draws a
+    // bar in the gutter — the same shape the sidebar uses for the current page.
+    Rectangle {
+        x: 0;
+        y: 8px;
+        width: 3px;
+        height: parent.height - 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        opacity: root.highlighted ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion; easing: Theme.ease-standard; }
+    }
+
     VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
         spacing: Theme.space-2;
 
         HorizontalLayout {
@@ -229,14 +259,36 @@ component GradeDetailModal inherits Rectangle {
 component SimulateModal inherits Rectangle {
     in property <bool> open: false;
     in property <string> subject-name;
+    /// Which semester the fake grade lands in, as a 0-based index so it maps
+    /// straight onto `Segmented.current`. Adding a grade to the semester you
+    /// are not looking at is the whole point of "what do I need next term",
+    /// so it is a choice and not a read-out of the page.
+    ///
+    /// Seeded from `initial-semester-idx` on every open rather than bound to
+    /// the parent: the parent's value is the *default* for the dialog, not a
+    /// value the dialog has to keep reporting back.
+    in-out property <int> semester-idx: 0;
+    in property <int> initial-semester-idx: 0;
     callback dismiss;
-    callback submit(string, float);
+    callback submit(string, float, int);
 
     property <string> base: "5";
     property <int> mod: 0;   // 0 none, 1 plus, 2 minus
-    property <int> weight-index: 1;
+    in-out property <int> weight-index: 1;
     property <string> value: root.base + (root.mod == 1 ? "+" : root.mod == 2 ? "-" : "");
     property <float> weight: root.weight-index == 0 ? 0.5 : root.weight-index == 1 ? 1.0 : root.weight-index == 2 ? 2.0 : 3.0;
+
+    // Every opening starts from a clean slate. The modal is a long-lived
+    // component that only flips `open`, so without this the weight and the
+    // modifier from the last subject were still sitting there.
+    changed open => {
+        if (root.open) {
+            root.base = "5";
+            root.mod = 0;
+            root.weight-index = 1;
+            root.semester-idx = root.initial-semester-idx;
+        }
+    }
 
     Modal {
         open: root.open;
@@ -328,6 +380,22 @@ component SimulateModal inherits Rectangle {
             }
         }
 
+        // Semester
+        VerticalLayout {
+            spacing: Theme.space-2;
+            SelectableText {
+                text: "Semestr";
+                font-size: Theme.text-caption;
+                font-weight: 600;
+                color: Theme.text-3;
+            }
+            Segmented {
+                items: ["Semestr 1", "Semestr 2"];
+                current: root.semester-idx;
+                changed(i) => { root.semester-idx = i; }
+            }
+        }
+
         // Weight
         VerticalLayout {
             spacing: Theme.space-2;
@@ -358,7 +426,7 @@ component SimulateModal inherits Rectangle {
                 label: "Dodaj ocenę";
                 kind: ButtonKind.primary;
                 horizontal-stretch: 1;
-                clicked => { root.submit(root.value, root.weight); }
+                clicked => { root.submit(root.value, root.weight, root.semester-idx + 1); }
             }
         }
     }
@@ -369,28 +437,196 @@ component SimulateModal inherits Rectangle {
 export component GradesView inherits Rectangle {
     in property <[UISubjectGrades]> subjects;
     callback back();
-    callback add-simulated-grade(int, string, float);
+    /// (subject id, grade, weight, semester)
+    callback add-simulated-grade(int, string, float, int);
+
+    /// Row to jump to, and a counter that changes on every request so the same
+    /// row can be jumped to twice. `-1` means "no request".
+    in property <int> focus-index: -1;
+    in property <int> focus-tick: 0;
+
+    // Summary card. All four strings are formatted in Rust: Slint cannot print
+    // a float to two decimals, and "4.5" next to a target of "4,50" looks like
+    // a bug even when the maths is right.
+    in property <string> summary-average: "—";
+    in property <string> summary-count: "";
+    in property <string> needed-value: "—";
+    in property <string> needed-note: "";
+    in property <color> needed-tone: #4fa8ff;
+    in-out property <int> target-index: 1;
+    callback summary-request(int, int);
+    callback export-csv();
 
     in-out property <int> semester-index: 2;
-    property <bool> detail-open: false;
-    property <bool> simulate-open: false;
+    in-out property <bool> detail-open: false;
+    in-out property <bool> simulate-open: false;
     property <UIGrade> selected-grade;
     property <string> selected-subject;
-    property <int> selected-subject-index: 0;
+    property <int> selected-subject-id: 0;
+
+
+    // Ctrl+K jump state.
+    property <int> want: -1;
+    property <int> highlighted: -1;
+    property <length> row-h: 76px;
+    property <length> row-step: root.row-h + Theme.space-2;
+    /// Padding between the top of the card and the first row. Must match the
+    /// `padding-top` of the list below; it is read here because the list is
+    /// inside a conditional and its id is not visible at component level.
+    property <length> list-pad-top: Theme.space-2;
+
+    // ── Where the jump lands ────────────────────────────────────────────────
+    // Scrolling unconditionally is what put the wanted row 14 px from the top
+    // of the viewport and pushed the whole header — title, semester pills,
+    // average — off screen. The row is usually visible already; only a row
+    // that is genuinely outside the viewport should move it.
+    property <length> jump-row-top: 0px;
+    property <length> jump-view-top: -scroll.viewport-y;
+    property <length> jump-view-bottom: -scroll.viewport-y + scroll.height;
+    property <length> jump-deepest: -(list-anchor.y + root.list-pad-top
+        + root.subjects.length * root.row-step + Theme.space-2 - scroll.height);
+
+    // The tick is the only thing that changes when the palette asks for a row,
+    // so it is what the view listens to. `want` carries the index into the
+    // timer; the timer's `running` is bound to it rather than started by hand,
+    // because a timer started from `init` of a freshly created component does
+    // not survive to its first tick.
+    init => {
+        if (root.focus-tick > 0 && root.focus-index >= 0) {
+            root.want = root.focus-index;
+        }
+    }
+    changed focus-tick => {
+        root.want = root.focus-index;
+    }
 
     background: Theme.bg-gradient;
 
-    ScrollView {
+    scroll := ScrollView {
         PageBody {
             PageHeader {
                 title: "Oceny";
                 subtitle: "Średnie i oceny cząstkowe";
 
-                Segmented {
-                    width: 190px;
-                    items: ["Semestr 1", "Semestr 2"];
-                    current: root.semester-index - 1;
-                    changed(i) => { root.semester-index = i + 1; }
+                // A plain expression, not a mirror property: the control
+                // never writes `current` any more, so this binding stays live
+                // for the whole life of the page and the pill follows both the
+                // click and a semester chosen in Rust.
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Otherwise the cluster eats the leftover width and the
+                    // button stretches across the header.
+                    horizontal-stretch: 0;
+
+                    Segmented {
+                        width: 190px;
+                        items: ["Semestr 1", "Semestr 2"];
+                        current: root.semester-index - 1;
+                        changed(i) => {
+                            root.semester-index = i + 1;
+                            root.summary-request(root.semester-index, root.target-index);
+                        }
+                    }
+
+                    // Both semesters go into the file, not just the one on
+                    // screen: an export that silently drops half the book is
+                    // worse than no export.
+                    Button {
+                        label: "CSV";
+                        width: 96px;
+                        kind: ButtonKind.secondary;
+                        with-icon: true;
+                        icon: IconSet.FileDown;
+                        enabled: root.subjects.length > 0;
+                        clicked => { root.export-csv(); }
+                    }
+                }
+            }
+
+            // ── Średnia + kalkulator celu ────────────────────────────────────
+            if root.subjects.length > 0 : Card {
+                HorizontalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-5;
+
+                    VerticalLayout {
+                        width: 132px;
+                        spacing: 2px;
+
+                        Text {
+                            text: "ŚREDNIA";
+                            font-size: 10px;
+                            font-weight: 600;
+                            letter-spacing: 0.7px;
+                            color: Theme.text-3;
+                        }
+                        Text {
+                            text: root.summary-average;
+                            font-size: Theme.text-display;
+                            font-weight: 600;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.summary-count;
+                            font-size: Theme.text-caption;
+                            color: Theme.text-4;
+                        }
+                    }
+
+                    Rectangle { width: 1px; background: Theme.hairline; }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: Theme.space-2;
+
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+
+                            Text {
+                                text: "CEL";
+                                font-size: 10px;
+                                font-weight: 600;
+                                letter-spacing: 0.7px;
+                                color: Theme.text-3;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            Segmented {
+                                width: 236px;
+                                items: ["4,00", "4,50", "4,75", "5,00"];
+                                current: root.target-index;
+                                changed(i) => {
+                                    root.target-index = i;
+                                    root.summary-request(root.semester-index, i);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            alignment: start;
+
+                            Text {
+                                text: root.needed-value;
+                                font-size: Theme.text-large;
+                                font-weight: 600;
+                                color: root.needed-tone;
+                                vertical-alignment: center;
+                                animate color { duration: Theme.motion; }
+                            }
+                            Text {
+                                text: root.needed-note;
+                                font-size: Theme.text-body;
+                                color: Theme.text-3;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -407,27 +643,36 @@ export component GradesView inherits Rectangle {
                 }
             }
 
-            if root.subjects.length > 0 : Card {
-                VerticalLayout {
-                    padding-left: Theme.space-4;
-                    padding-right: Theme.space-4;
-                    padding-top: Theme.space-2;
-                    padding-bottom: Theme.space-2;
-                    spacing: Theme.space-2;
+            // The id has to sit outside the `if`: an id declared inside a
+            // conditional is scoped to it, and the scroll timer lives at
+            // component level.
+            list-anchor := VerticalLayout {
+                spacing: 0px;
 
-                    for subject[idx] in root.subjects : SubjectRow {
-                        subject: subject;
-                        semester: root.semester-index;
-                        last: idx == root.subjects.length - 1;
-                        grade-clicked(grade) => {
-                            root.selected-grade = grade;
-                            root.selected-subject = subject.subject_name;
-                            root.detail-open = true;
-                        }
-                        add-requested => {
-                            root.selected-subject = subject.subject_name;
-                            root.selected-subject-index = idx;
-                            root.simulate-open = true;
+                if root.subjects.length > 0 : Card {
+                    VerticalLayout {
+                        padding-left: Theme.space-4;
+                        padding-right: Theme.space-4;
+                        padding-top: root.list-pad-top;
+                        padding-bottom: Theme.space-2;
+                        spacing: Theme.space-2;
+
+                        for subject[idx] in root.subjects : SubjectRow {
+                            subject: subject;
+                            semester: root.semester-index;
+                            row-height: root.row-h;
+                            highlighted: idx == root.highlighted;
+                            last: idx == root.subjects.length - 1;
+                            grade-clicked(grade) => {
+                                root.selected-grade = grade;
+                                root.selected-subject = subject.subject_name;
+                                root.detail-open = true;
+                            }
+                            add-requested => {
+                                root.selected-subject = subject.subject_name;
+                                root.selected-subject-id = subject.id;
+                                root.simulate-open = true;
+                            }
                         }
                     }
                 }
@@ -447,10 +692,52 @@ export component GradesView inherits Rectangle {
     SimulateModal {
         open: root.simulate-open;
         subject-name: root.selected-subject;
+        initial-semester-idx: root.semester-index - 1;
         dismiss => { root.simulate-open = false; }
-        submit(value, weight) => {
-            root.add-simulated-grade(root.selected-subject-index, value, weight);
+        submit(value, weight, semester) => {
+            // Show the semester the grade went into. Adding it to the other
+            // one and leaving the page where it was looks like nothing
+            // happened.
+            root.semester-index = semester;
+            root.summary-request(semester, root.target-index);
+            root.add-simulated-grade(root.selected-subject-id, value, weight, semester);
             root.simulate-open = false;
         }
+    }
+
+    // Scrolling cannot happen in the same tick as the request: when the page is
+    // being opened, the row geometry does not exist yet. One short timer later
+    // the layout has run and `absolute-position` is real. `running` is bound to
+    // `want`, so the timer starts itself and stops itself.
+    kick := Timer {
+        interval: 70ms;
+        running: root.want >= 0;
+        triggered => {
+            if (root.want >= 0 && root.want < root.subjects.length) {
+                root.highlighted = root.want;
+                // `viewport-y` is 0 at the top and negative once scrolled —
+                // the content is translated up, not the viewport down. The
+                // clamp is the deepest legal scroll, computed from the row
+                // count because the card's own height is not reachable from
+                // here (it lives inside a conditional).
+                root.jump-row-top = list-anchor.y + root.list-pad-top
+                    + root.want * root.row-step;
+                if (root.jump-row-top + root.row-h > root.jump-view-bottom) {
+                    scroll.viewport-y = min(0px, max(root.jump-deepest,
+                        -(root.jump-row-top + root.row-h - scroll.height + 14px)));
+                } else if (root.jump-row-top < root.jump-view-top + 8px) {
+                    scroll.viewport-y = min(0px, max(root.jump-deepest,
+                        -(root.jump-row-top - 8px)));
+                }
+                settle.restart();
+            }
+            root.want = -1;
+        }
+    }
+
+    // The highlight is a "here it is", not a selection; it fades on its own.
+    settle := Timer {
+        interval: 2400ms;
+        triggered => { root.highlighted = -1; }
     }
 }

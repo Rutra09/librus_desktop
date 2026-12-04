@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Button, ButtonKind, Card, Divider, PageBody, PageHeader, EmptyState, SelectableText } from "kit.slint";
+import { Icon, Button, ButtonKind, Card, Divider, PageBody, PageHeader, EmptyState, SelectableText, TextField } from "kit.slint";
 import { IconSet } from "@lucide";
 
 export struct UIMessage {
@@ -167,6 +167,13 @@ component AttachmentRow inherits Rectangle {
 
 export component MessagesView inherits Rectangle {
     in property <[UIMessage]> messages: [];
+    /// The list actually rendered: `messages` after the search box and the
+    /// unread toggle have had their say. Filtering happens in Rust because
+    /// Slint has no substring search, and folding "prosze" onto "Proszę"
+    /// needs a table of its own.
+    in property <[UIMessage]> visible-messages: [];
+    in-out property <string> search: "";
+    in-out property <bool> unread-only: false;
     in property <bool> loading: false;
     in property <string> error: "";
     in property <string> selected-message-body: "";
@@ -180,11 +187,17 @@ export component MessagesView inherits Rectangle {
     callback close-details();
     callback download-attachment(string, string, string);
     callback open-downloads-folder();
+    callback filter-changed(string, bool);
 
     property <int> selected-index: -1;
-    property <bool> has-selection: root.selected-index >= 0 && root.selected-index < root.messages.length;
-    property <string> sel-subject: root.has-selection ? root.messages[root.selected-index].subject : "";
-    property <string> sel-meta: root.has-selection ? (root.messages[root.selected-index].sender + "  ·  " + root.messages[root.selected-index].date) : "";
+    property <bool> has-selection: root.selected-index >= 0 && root.selected-index < root.visible-messages.length;
+    property <string> sel-subject: root.has-selection ? root.visible-messages[root.selected-index].subject : "";
+    property <string> sel-meta: root.has-selection ? (root.visible-messages[root.selected-index].sender + "  ·  " + root.visible-messages[root.selected-index].date) : "";
+    property <bool> filtering: root.search != "" || root.unread-only;
+
+    // A hit list that no longer contains the open message must not keep it on
+    // screen under a header that says otherwise.
+    changed visible-messages => { root.selected-index = -1; }
 
     background: Theme.bg-gradient;
 
@@ -287,7 +300,36 @@ export component MessagesView inherits Rectangle {
 
             PageHeader {
                 title: "Wiadomości";
-                subtitle: root.messages.length == 1 ? "1 wiadomość" : root.messages.length + " wiadomości";
+                subtitle: root.filtering
+                    ? (root.visible-messages.length + " z " + root.messages.length + " wiadomości")
+                    : (root.messages.length == 1 ? "1 wiadomość" : root.messages.length + " wiadomości");
+
+                // Pushes the search cluster to the right edge of the header.
+                Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    // Otherwise the cluster eats the leftover width and the
+                    // field stretches across the whole header.
+                    horizontal-stretch: 0;
+
+                    TextField {
+                        width: 250px;
+                        placeholder: "Szukaj w temacie i nadawcy…";
+                        text <=> root.search;
+                        edited(t) => { root.filter-changed(t, root.unread-only); }
+                    }
+
+                    Button {
+                        label: "Nieprzeczytane";
+                        width: 148px;
+                        kind: root.unread-only ? ButtonKind.primary : ButtonKind.secondary;
+                        clicked => {
+                            root.unread-only = !root.unread-only;
+                            root.filter-changed(root.search, root.unread-only);
+                        }
+                    }
+                }
             }
 
             HorizontalLayout {
@@ -304,10 +346,17 @@ export component MessagesView inherits Rectangle {
                         padding: Theme.space-2;
                         spacing: 0px;
 
-                        if root.messages.length == 0 : VerticalLayout {
+                        if root.visible-messages.length == 0 : VerticalLayout {
                             vertical-stretch: 1;
                             alignment: center;
-                            EmptyState {
+                            if root.filtering : EmptyState {
+                                icon: IconSet.Search;
+                                title: "Nic nie pasuje";
+                                message: root.unread-only && root.search == ""
+                                    ? "Wszystko przeczytane."
+                                    : "Spróbuj innej frazy albo wyłącz filtr.";
+                            }
+                            if !root.filtering : EmptyState {
                                 icon: IconSet.Inbox;
                                 title: "Brak wiadomości";
                                 message: "Nic nowego od nauczycieli.";
@@ -323,7 +372,7 @@ export component MessagesView inherits Rectangle {
                             VerticalLayout {
                                 spacing: 0px;
 
-                                for msg[idx] in root.messages : MessageRow {
+                                for msg[idx] in root.visible-messages : MessageRow {
                                     message: msg;
                                     selected: root.selected-index == idx && root.showing-details;
                                     clicked => {

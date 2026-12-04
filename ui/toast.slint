@@ -13,7 +13,7 @@ import { IconSet, Icon as LucideIcon } from "@lucide";
 export component ToastCard inherits Rectangle {
     in property <string> heading: "";
     in property <string> body: "";
-    /// 0 — grade, 1 — message, 2 — anything else.
+    /// 0 — grade, 1 — message, 2 — finished action, 3 — anything else.
     in property <int> kind: 0;
 
     callback dismiss();
@@ -24,10 +24,10 @@ export component ToastCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.hairline-strong;
 
-    property <color> tone: root.kind == 0 ? Theme.accent : root.kind == 1 ? Theme.success : Theme.text-2;
+    property <color> tone: root.kind == 0 ? Theme.accent : root.kind == 1 ? Theme.success : root.kind == 2 ? Theme.accent-text : Theme.text-2;
     property <LucideIcon> glyph: root.kind == 0
         ? IconSet.GraduationCap
-        : root.kind == 1 ? IconSet.Mail : IconSet.Bell;
+        : root.kind == 1 ? IconSet.Mail : root.kind == 2 ? IconSet.Download : IconSet.Bell;
 
     HorizontalLayout {
         padding-left: Theme.space-3;
