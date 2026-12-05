@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "style.slint";
-import { Icon, Button, ButtonKind, TextField, Toggle, Card, Divider, PageBody, PageColumn, PageHeader, SelectableText} from "kit.slint";
+import { Icon, Button, ButtonKind, TextField, Toggle, Card, Divider, PageBody, PageColumn, PageHeader, Segmented, SelectableText} from "kit.slint";
 import { IconSet } from "@lucide";
 
 component SwitchRow {
@@ -73,8 +73,12 @@ export component SettingsView inherits Rectangle {
     in-out property <bool> start-minimized: false;
     in-out property <bool> autostart-busy: false;
 
+    in-out property <bool> dark: true;
+
     callback save-settings();
     callback prefs-changed(bool, bool);
+    callback theme-changed(bool);
+    callback show-onboarding();
 
     ScrollView {
         PageBody {
@@ -100,7 +104,7 @@ export component SettingsView inherits Rectangle {
                             width: 32px;
                             height: 32px;
                             border-radius: Theme.radius-lg;
-                            background: #ffffff14;
+                            background: Theme.fill;
                             Icon {
                                 icon: IconSet.Power;
                                 size: 16px;
@@ -151,6 +155,100 @@ export component SettingsView inherits Rectangle {
                                 root.start-minimized = v;
                                 root.prefs-changed(root.autostart, root.start-minimized);
                             }
+                        }
+                    }
+                }
+            }
+
+            // ── Appearance ───────────────────────────────────────────────────
+            Card {
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-3;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: Theme.radius-lg;
+                            background: Theme.fill;
+                            Icon {
+                                icon: root.dark ? IconSet.Moon : IconSet.Sun;
+                                size: 16px;
+                                tint: Theme.text-2;
+                                weight: 1.75;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 1px;
+                            horizontal-stretch: 1;
+                            SelectableText {
+                                text: "Wygląd";
+                                font-size: Theme.text-title;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            SelectableText {
+                                text: "Motyw zmienia się od razu i zostaje zapisany. Skrót: Ctrl+Shift+L.";
+                                font-size: Theme.text-caption;
+                                color: Theme.text-3;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Divider {}
+
+                    HorizontalLayout {
+                        spacing: Theme.space-4;
+
+                        SelectableText {
+                            text: "Motyw";
+                            font-size: Theme.text-body;
+                            color: Theme.text;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        Segmented {
+                            width: 200px;
+                            items: ["Ciemny", "Jasny"];
+                            current: root.dark ? 0 : 1;
+                            changed(i) => { root.theme-changed(i == 0); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-4;
+
+                        VerticalLayout {
+                            spacing: 1px;
+                            horizontal-stretch: 1;
+                            SelectableText {
+                                text: "Wprowadzenie";
+                                font-size: Theme.text-body;
+                                color: Theme.text;
+                            }
+                            SelectableText {
+                                text: "Skróty, nowości i wygląd — pięć ekranów, można pominąć.";
+                                font-size: Theme.text-caption;
+                                color: Theme.text-3;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        Button {
+                            label: "Pokaż";
+                            kind: ButtonKind.secondary;
+                            width: 96px;
+                            with-icon: true;
+                            icon: IconSet.Sparkles;
+                            clicked => { root.show-onboarding(); }
                         }
                     }
                 }

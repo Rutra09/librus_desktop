@@ -32,7 +32,7 @@ component WindowButton inherits Rectangle {
         size: 12px;
         width: parent.width;
         height: parent.height;
-        tint: root.danger && ta.has-hover ? #ffffff : root.active ? Theme.text : Theme.text-2;
+        tint: root.danger && ta.has-hover ? Theme.on-accent : root.active ? Theme.text : Theme.text-2;
         weight: 1.6;
     }
 
@@ -73,14 +73,14 @@ export component TitleBar inherits Rectangle {
             width: 16px;
             height: 16px;
             border-radius: 5px;
-            background: @linear-gradient(145deg, #3d9bff 0%, #0a84ff 55%, #0066d6 100%);
+            background: Theme.accent-gradient;
             y: (parent.height - self.height) / 2;
 
             Text {
                 text: "L";
                 font-size: 10px;
                 font-weight: 700;
-                color: #ffffff;
+                color: Theme.on-accent;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 width: parent.width;
@@ -123,7 +123,7 @@ export component TitleBar inherits Rectangle {
                 text: root.unread > 99 ? "99+" : root.unread;
                 font-size: 9px;
                 font-weight: 700;
-                color: #ffffff;
+                color: Theme.on-accent;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 width: parent.width;

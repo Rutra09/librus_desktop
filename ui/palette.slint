@@ -29,15 +29,15 @@ component HitRow inherits Rectangle {
     animate background { duration: Theme.motion-fast; }
 
     property <brush> tile-bg: root.hit.kind == "grade" ? Theme.accent-soft
-        : root.hit.kind == "message" ? #30d1581f
-        : root.hit.kind == "homework" ? #ff9f0a1f
-        : root.hit.kind == "event" ? #bf5af21f
-        : #ffffff14;
+        : root.hit.kind == "message" ? Theme.success.with-alpha(0.12)
+        : root.hit.kind == "homework" ? Theme.warning.with-alpha(0.12)
+        : root.hit.kind == "event" ? Theme.info.with-alpha(0.12)
+        : Theme.fill;
 
     property <color> tile-ink: root.hit.kind == "grade" ? Theme.accent-text
         : root.hit.kind == "message" ? Theme.success
         : root.hit.kind == "homework" ? Theme.warning
-        : root.hit.kind == "event" ? #bf5af2
+        : root.hit.kind == "event" ? Theme.info
         : Theme.text-2;
 
     property <LucideIcon> glyph: root.hit.kind == "grade" ? IconSet.GraduationCap
@@ -97,7 +97,7 @@ component HitRow inherits Rectangle {
         width: 20px;
         height: 20px;
         border-radius: Theme.radius-xs;
-        background: #ffffff14;
+        background: Theme.fill;
         SelectableText {
             // U+21B5 is missing from the bundled fallbacks and renders as a
             // tofu box; the plain right arrow is in every face we ship.
@@ -133,7 +133,7 @@ export component Palette inherits Rectangle {
     Rectangle {
         width: 100%;
         height: 100%;
-        background: #00000066;
+        background: Theme.overlay;
         opacity: root.open ? 1.0 : 0.0;
         animate opacity { duration: Theme.motion-fast; }
     }
@@ -175,7 +175,7 @@ export component Palette inherits Rectangle {
         border-color: Theme.hairline-strong;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
-        drop-shadow-color: #00000099;
+        drop-shadow-color: Theme.shadow;
 
         opacity: root.open ? 1.0 : 0.0;
         animate opacity { duration: Theme.motion-fast; }
@@ -242,7 +242,7 @@ export component Palette inherits Rectangle {
                     width: 34px;
                     height: 18px;
                     border-radius: Theme.radius-xs;
-                    background: #ffffff12;
+                    background: Theme.fill;
                     SelectableText {
                         text: "Esc";
                         font-size: 10px;

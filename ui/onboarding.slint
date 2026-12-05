@@ -1,0 +1,781 @@
+import { Theme } from "style.slint";
+import { Button, ButtonKind, Icon, Toggle } from "kit.slint";
+import { IconSet, Icon as LucideIcon } from "@lucide";
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Wprowadzenie — interactive spotlight tour & quick setup.
+//
+//  Steps 0 and 4 are compact centred cards (theme + background prefs / Ctrl+K).
+//  Steps 1–3 cut a live spotlight window through the scrim onto the real UI
+//  underneath (sidebar navigation, commute/refresh footer, and the Grades
+//  summary band) so the user sees where things actually live instead of reading
+//  a list of tab names.
+// ─────────────────────────────────────────────────────────────────────────────
+
+component Keycap inherits Rectangle {
+    in property <string> label;
+
+    min-width: 24px;
+    height: 22px;
+    border-radius: Theme.radius-sm;
+    background: Theme.fill;
+    border-width: 1px;
+    border-color: Theme.hairline-strong;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            font-size: Theme.text-caption;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component ShortcutPill inherits Rectangle {
+    in property <[string]> keys;
+    in property <string> label;
+
+    border-radius: Theme.radius;
+    background: Theme.fill-subtle;
+    border-width: 1px;
+    border-color: Theme.hairline;
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
+        spacing: Theme.space-2;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for k in root.keys : Keycap { label: k; }
+        }
+
+        Text {
+            text: root.label;
+            font-size: Theme.text-small;
+            color: Theme.text-2;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component ThemeCard inherits Rectangle {
+    in property <bool> light: false;
+    in property <bool> chosen: false;
+    in property <string> label;
+    callback picked;
+
+    height: 148px;
+    horizontal-stretch: 1;
+
+    VerticalLayout {
+        spacing: 8px;
+
+        preview := Rectangle {
+            height: 120px;
+            border-radius: Theme.radius-lg;
+            border-width: root.chosen ? 2px : 1px;
+            border-color: root.chosen ? Theme.accent : (ta.has-hover ? Theme.hairline-strong : Theme.hairline);
+            clip: true;
+            background: root.light ? #f3f3f6 : #1e1e20;
+            animate border-color { duration: Theme.motion-fast; }
+
+            // Miniature sidebar
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 44px;
+                height: parent.height;
+                background: root.light ? #eaeaef : #1a1a1c;
+
+                Rectangle {
+                    x: 8px;
+                    y: 14px;
+                    width: 28px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.light ? #0a6cf033 : #0a84ff44;
+                }
+                Rectangle {
+                    x: 8px;
+                    y: 26px;
+                    width: 22px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: root.light ? #c8c8d2 : #3a3a40;
+                }
+                Rectangle {
+                    x: 8px;
+                    y: 36px;
+                    width: 26px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: root.light ? #c8c8d2 : #3a3a40;
+                }
+                Rectangle {
+                    x: 8px;
+                    y: 46px;
+                    width: 20px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: root.light ? #c8c8d2 : #3a3a40;
+                }
+            }
+
+            // Miniature header line
+            Rectangle {
+                x: 56px;
+                y: 14px;
+                width: 78px;
+                height: 7px;
+                border-radius: 3px;
+                background: root.light ? #d3d3db : #3a3a40;
+            }
+
+            // Miniature content card with grade chips
+            Rectangle {
+                x: 56px;
+                y: 30px;
+                width: parent.width - 68px;
+                height: 76px;
+                border-radius: 7px;
+                background: root.light ? #ffffff : #26262a;
+                border-width: 1px;
+                border-color: root.light ? #00000012 : #ffffff14;
+
+                Rectangle {
+                    x: 10px;
+                    y: 10px;
+                    width: 56px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.light ? #0060d0 : #4fa8ff;
+                }
+                Rectangle {
+                    x: 10px;
+                    y: 23px;
+                    width: parent.width - 24px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: root.light ? #c9c9d2 : #4a4a51;
+                }
+                Rectangle {
+                    x: 10px;
+                    y: 33px;
+                    width: (parent.width - 24px) * 0.7;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: root.light ? #d9d9e0 : #3a3a40;
+                }
+                // Mini grade chips
+                Rectangle {
+                    x: 10px;
+                    y: 48px;
+                    width: 18px;
+                    height: 16px;
+                    border-radius: 4px;
+                    background: root.light ? #12893c26 : #30d15833;
+                }
+                Rectangle {
+                    x: 33px;
+                    y: 48px;
+                    width: 18px;
+                    height: 16px;
+                    border-radius: 4px;
+                    background: root.light ? #0a6cf026 : #0a84ff33;
+                }
+                Rectangle {
+                    x: 56px;
+                    y: 48px;
+                    width: 18px;
+                    height: 16px;
+                    border-radius: 4px;
+                    background: root.light ? #9a5b0026 : #ff9f0a33;
+                }
+            }
+
+            // Active checkmark badge
+            if root.chosen : Rectangle {
+                x: parent.width - 26px;
+                y: 8px;
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.accent;
+
+                Icon {
+                    icon: IconSet.Check;
+                    size: 11px;
+                    tint: Theme.on-accent;
+                    weight: 2.4;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            height: 20px;
+
+            Icon {
+                icon: root.light ? IconSet.Sun : IconSet.Moon;
+                size: 13px;
+                height: 20px;
+                tint: root.chosen ? Theme.accent-text : Theme.text-3;
+                weight: 1.8;
+            }
+            Text {
+                text: root.label;
+                font-size: Theme.text-small;
+                font-weight: 600;
+                color: root.chosen ? Theme.accent-text : Theme.text-2;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+}
+
+component PrefRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    border-radius: Theme.radius;
+    background: Theme.fill-subtle;
+    border-width: 1px;
+    border-color: Theme.hairline;
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: Theme.space-3;
+
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            alignment: center;
+
+            Text {
+                text: root.label;
+                font-size: Theme.text-body;
+                font-weight: 600;
+                color: root.enabled ? Theme.text : Theme.text-3;
+            }
+            Text {
+                text: root.hint;
+                font-size: Theme.text-caption;
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Toggle {
+                checked: root.checked;
+                enabled: root.enabled;
+                toggled(v) => { root.toggled(v); }
+            }
+        }
+    }
+}
+
+export component Onboarding inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <int> step: 0;
+    in property <bool> dark: true;
+    in property <string> first-name: "";
+    in property <bool> autostart: false;
+    in property <bool> start-minimized: false;
+
+    callback dismiss();
+    callback theme-changed(bool);
+    callback prefs-changed(bool, bool);
+
+    width: 100%;
+    height: 100%;
+    visible: root.open;
+
+    property <int> last: 4;
+    property <bool> has-spot: root.step == 1 || root.step == 2 || root.step == 3;
+
+    // ── Spotlight target geometry ────────────────────────────────────────────
+    // Step 1: top navigation list in Sidebar
+    // Step 2: bottom of Sidebar (Jakdojade commute, lucky number, refresh)
+    // Step 3: top band of Grades page (header + average/target calculator)
+    property <length> spot-x: root.step == 3 ? Theme.sidebar-width + 12px : 6px;
+    property <length> spot-w: root.step == 3
+        ? max(320px, root.width - Theme.sidebar-width - 24px)
+        : Theme.sidebar-width - 12px;
+    property <length> spot-h: root.step == 1
+        ? min(392px, max(220px, root.height - 64px))
+        : root.step == 2
+        ? min(244px, max(160px, root.height - 440px))
+        : min(232px, max(150px, root.height * 0.32));
+    property <length> spot-y: root.step == 2
+        ? max(46px, root.height - root.spot-h - 8px)
+        : 46px;
+
+    // Swallow all pointer events outside the floating card so clicks never
+    // leak through to the live UI underneath.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+
+    // ── Dimmed backdrop ──────────────────────────────────────────────────────
+    // Centered steps use one uniform scrim; spotlight steps split the scrim
+    // into 4 panels around the lit target zone so the real UI shines through.
+    if !root.has-spot : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.scrim;
+    }
+
+    if root.has-spot : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: max(0px, root.spot-y);
+        background: Theme.scrim;
+        animate height { duration: Theme.motion; easing: Theme.ease-out-strong; }
+    }
+    if root.has-spot : Rectangle {
+        x: 0px;
+        y: root.spot-y + root.spot-h;
+        width: 100%;
+        height: max(0px, root.height - (root.spot-y + root.spot-h));
+        background: Theme.scrim;
+        animate y { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate height { duration: Theme.motion; easing: Theme.ease-out-strong; }
+    }
+    if root.has-spot : Rectangle {
+        x: 0px;
+        y: root.spot-y;
+        width: max(0px, root.spot-x);
+        height: root.spot-h;
+        background: Theme.scrim;
+        animate y { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate width { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate height { duration: Theme.motion; easing: Theme.ease-out-strong; }
+    }
+    if root.has-spot : Rectangle {
+        x: root.spot-x + root.spot-w;
+        y: root.spot-y;
+        width: max(0px, root.width - (root.spot-x + root.spot-w));
+        height: root.spot-h;
+        background: Theme.scrim;
+        animate x { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate y { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate width { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate height { duration: Theme.motion; easing: Theme.ease-out-strong; }
+    }
+
+    // Crisp accent frame around the lit zone
+    if root.has-spot : Rectangle {
+        x: root.spot-x - 2px;
+        y: root.spot-y - 2px;
+        width: root.spot-w + 4px;
+        height: root.spot-h + 4px;
+        border-radius: Theme.radius-xl;
+        border-width: 2px;
+        border-color: Theme.accent;
+        background: transparent;
+        animate x { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate y { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate width { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate height { duration: Theme.motion; easing: Theme.ease-out-strong; }
+    }
+
+    // ── Floating tour / setup card ───────────────────────────────────────────
+    card := Rectangle {
+        width: root.has-spot
+            ? min(root.step == 3 ? 450px : 404px, root.width - Theme.sidebar-width - 40px)
+            : min(504px, root.width - 48px);
+        // Slint defaults an unconstrained child Rectangle to 100% of parent
+        // height; bind tightly to the inner layout so the card wraps its text.
+        height: card-layout.preferred-height;
+
+        x: root.step == 1 || root.step == 2
+            ? Theme.sidebar-width + 18px
+            : root.step == 3
+            ? Theme.sidebar-width + 24px
+            : (root.width - self.width) / 2;
+
+        y: root.step == 1
+            ? 64px
+            : root.step == 2
+            ? max(56px, root.height - self.height - 24px)
+            : root.step == 3
+            ? min(root.height - self.height - 24px, root.spot-y + root.spot-h + 18px)
+            : (root.height - self.height) / 2;
+
+        border-radius: Theme.radius-2xl;
+        background: Theme.popover;
+        border-width: 1px;
+        border-color: Theme.hairline-strong;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: Theme.shadow;
+        clip: true;
+
+        animate x { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate y { duration: Theme.motion; easing: Theme.ease-out-strong; }
+        animate width { duration: Theme.motion; easing: Theme.ease-out-strong; }
+
+        card-layout := VerticalLayout {
+            height: self.preferred-height;
+            alignment: start;
+            spacing: 0px;
+
+            // ── Content body ─────────────────────────────────────────────────
+            VerticalLayout {
+                padding: Theme.space-6;
+                spacing: Theme.space-4;
+
+                // ── Step 0: Welcome & live theme picker ──────────────────────
+                if root.step == 0 : VerticalLayout {
+                    spacing: Theme.space-4;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: Theme.radius-lg;
+                            background: Theme.accent-gradient;
+
+                            Text {
+                                text: "L";
+                                font-size: 16px;
+                                font-weight: 700;
+                                color: Theme.on-accent;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            alignment: center;
+                            horizontal-stretch: 1;
+
+                            Text {
+                                text: root.first-name != ""
+                                    ? "Cześć, " + root.first-name + "!"
+                                    : "Witaj w Librus Desktop";
+                                font-size: 18px;
+                                font-weight: 600;
+                                color: Theme.text;
+                            }
+                            Text {
+                                text: "Wybierz wygląd, a potem pokażemy w 3 krokach, co gdzie jest.";
+                                font-size: Theme.text-small;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+
+                        ThemeCard {
+                            label: "Ciemny";
+                            light: false;
+                            chosen: root.dark;
+                            picked => { root.theme-changed(true); }
+                        }
+                        ThemeCard {
+                            label: "Jasny";
+                            light: true;
+                            chosen: !root.dark;
+                            picked => { root.theme-changed(false); }
+                        }
+                    }
+
+                    ShortcutPill {
+                        keys: ["Ctrl", "Shift", "L"];
+                        label: "przełącza motyw w dowolnej chwili";
+                    }
+                }
+
+                // ── Step 1: Spotlight — Sidebar navigation ───────────────────
+                if root.step == 1 : VerticalLayout {
+                    spacing: Theme.space-3;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        Rectangle {
+                            height: 20px;
+                            width: badge1.preferred-width + 14px;
+                            border-radius: 10px;
+                            background: Theme.accent-soft;
+
+                            badge1 := Text {
+                                text: "CO GDZIE JEST · 1 / 3";
+                                font-size: 10px;
+                                font-weight: 700;
+                                color: Theme.accent-text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Wszystkie działy po lewej";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+
+                    Text {
+                        text: "Tu przełączasz się między Pulpitem, Planem zajęć, Ocenami, Frekwencją, Zadaniami domowymi, Ogłoszeniami, Wiadomościami i Terminarzem. Na dole listy są Ustawienia.";
+                        font-size: Theme.text-body;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+
+                    ShortcutPill {
+                        keys: ["Ctrl", "1…9"];
+                        label: "skacze na stronę w tej samej kolejności co lista";
+                    }
+                }
+
+                // ── Step 2: Spotlight — Commute, lucky number & refresh ──────
+                if root.step == 2 : VerticalLayout {
+                    spacing: Theme.space-3;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        Rectangle {
+                            height: 20px;
+                            width: badge2.preferred-width + 14px;
+                            border-radius: 10px;
+                            background: Theme.accent-soft;
+
+                            badge2 := Text {
+                                text: "CO GDZIE JEST · 2 / 3";
+                                font-size: 10px;
+                                font-weight: 700;
+                                color: Theme.accent-text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Dojazd, numerek i odświeżanie";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+
+                    Text {
+                        text: "Karta Dojazd (Jakdojade) liczy, o której wyjść na pierwszą lekcję — adres ustawisz w Ustawieniach. Niżej zawsze widać Szczęśliwy numer oraz przycisk ręcznego odświeżania.";
+                        font-size: Theme.text-body;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+
+                    ShortcutPill {
+                        keys: ["Ctrl", "R"];
+                        label: "odśwież dane od razu (apka pilnuje ich też w tle)";
+                    }
+                }
+
+                // ── Step 3: Spotlight — Grades header & tools ────────────────
+                if root.step == 3 : VerticalLayout {
+                    spacing: Theme.space-3;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        Rectangle {
+                            height: 20px;
+                            width: badge3.preferred-width + 14px;
+                            border-radius: 10px;
+                            background: Theme.accent-soft;
+
+                            badge3 := Text {
+                                text: "CO GDZIE JEST · 3 / 3";
+                                font-size: 10px;
+                                font-weight: 700;
+                                color: Theme.accent-text;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Średnia, kalkulator celu i eksport";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+
+                    Text {
+                        text: "Na górze Ocen masz średnią semestralną, kalkulator „ile potrzebujesz na cel”, symulator nowej oceny i eksport do CSV. W Terminarzu podobnie wyeksportujesz sprawdziany do .ics, a we Frekwencji apka ostrzega przed progiem nieklasyfikacji.";
+                        font-size: Theme.text-body;
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // ── Step 4: Background prefs + Ctrl+K ────────────────────────
+                if root.step == 4 : VerticalLayout {
+                    spacing: Theme.space-4;
+
+                    VerticalLayout {
+                        spacing: 3px;
+
+                        Text {
+                            text: "Na koniec — praca w tle i szybkie szukanie";
+                            font-size: 17px;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: "Możesz to zmienić w dowolnej chwili w Ustawieniach (tam też wrócisz do tego przewodnika).";
+                            font-size: Theme.text-small;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: Theme.space-2;
+
+                        PrefRow {
+                            label: "Uruchamiaj z Windows";
+                            hint: "Apka wstaje razem z systemem i sama sprawdza nowe oceny.";
+                            checked: root.autostart;
+                            toggled(v) => { root.prefs-changed(v, root.start-minimized); }
+                        }
+
+                        PrefRow {
+                            label: "Startuj w zasobniku";
+                            hint: root.autostart
+                                ? "Zostaje tylko ikona przy zegarze — powiadomienia i tak przychodzą."
+                                : "Wymaga włączonego uruchamiania z Windows.";
+                            checked: root.start-minimized && root.autostart;
+                            enabled: root.autostart;
+                            toggled(v) => {
+                                if (root.autostart) {
+                                    root.prefs-changed(root.autostart, v);
+                                }
+                            }
+                        }
+                    }
+
+                    ShortcutPill {
+                        keys: ["Ctrl", "K"];
+                        label: "paleta poleceń — szuka po przedmiotach, wiadomościach, zadaniach i wydarzeniach";
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.hairline; }
+
+            // ── Footer ───────────────────────────────────────────────────────
+            HorizontalLayout {
+                padding-left: Theme.space-5;
+                padding-right: Theme.space-5;
+                padding-top: Theme.space-3;
+                padding-bottom: Theme.space-3;
+                spacing: Theme.space-2;
+
+                // Clickable step pills
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    for i in 5 : Rectangle {
+                        width: i == root.step ? 20px : 7px;
+                        height: 7px;
+                        y: (32px - self.height) / 2;
+                        border-radius: 4px;
+                        background: i == root.step ? Theme.accent : (dot-ta.has-hover ? Theme.text-3 : Theme.fill-strong);
+                        animate width { duration: Theme.motion; easing: Theme.ease-out-strong; }
+                        animate background { duration: Theme.motion-fast; }
+
+                        dot-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.step = i; }
+                        }
+                    }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                if root.step < root.last : Button {
+                    label: "Pomiń";
+                    kind: ButtonKind.ghost;
+                    small: true;
+                    clicked => { root.dismiss(); }
+                }
+                if root.step > 0 : Button {
+                    label: "Wstecz";
+                    kind: ButtonKind.secondary;
+                    small: true;
+                    clicked => { root.step = root.step - 1; }
+                }
+                Button {
+                    label: root.step == root.last ? "Zaczynamy" : "Dalej";
+                    kind: ButtonKind.primary;
+                    small: true;
+                    width: 104px;
+                    clicked => {
+                        if (root.step == root.last) {
+                            root.dismiss();
+                        } else {
+                            root.step = root.step + 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

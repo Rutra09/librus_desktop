@@ -16,6 +16,7 @@ import { SettingsView } from "settings.slint";
 import { TitleBar } from "titlebar.slint";
 import { ToastCard } from "toast.slint";
 import { Palette, PaletteHit } from "palette.slint";
+import { Onboarding } from "onboarding.slint";
 
 export component MainWindow inherits Window {
     title: "Librus Desktop";
@@ -28,6 +29,14 @@ export component MainWindow inherits Window {
         if (root.active-page != 3) {
             root.grades-focus-index = -1;
             root.grades-focus-tick = 0;
+        }
+        // First landing after the login screen: the briefing, once ever. A
+        // user who has already seen it is left alone no matter how many times
+        // they log in and out.
+        if (root.active-page != 0 && !root.onboarding-seen && !root.onboarding-open) {
+            root.onboarding-return-page = root.active-page;
+            root.onboarding-step = 0;
+            root.onboarding-open = true;
         }
     }
 
@@ -56,6 +65,7 @@ export component MainWindow inherits Window {
 
     // Data properties for various views
     in-out property <string> user-name: "...";
+    in-out property <string> user-first-name: "";
     in-out property <string> lucky-number: "";
     in-out property <string> lucky-number-for: "";
     in-out property <string> lucky-number-day: "";
@@ -111,7 +121,7 @@ export component MainWindow inherits Window {
     in-out property <string> summary-count: "";
     in-out property <string> needed-value: "—";
     in-out property <string> needed-note: "";
-    in-out property <color> needed-tone: #4fa8ff;
+    in-out property <color> needed-tone: Theme.accent-text;
     in-out property <int> grades-target: 1;
     callback summary-request(int, int);
     callback export-csv();
@@ -197,6 +207,33 @@ export component MainWindow inherits Window {
     in-out property <bool> start-minimized: false;
     callback apply-prefs(bool, bool);
 
+    // ── Theme ───────────────────────────────────────────────────────────────
+    // The window owns the value; `Theme` is bound to it, so one write repaints
+    // every page, the palette and the onboarding sheet at once. Rust seeds it
+    // from `state.json` at startup and persists it on every change.
+    in-out property <bool> dark-theme: true;
+    callback persist-theme(bool);
+
+    // `init` in the shell runs while the component is being built, which is
+    // before Rust gets a chance to push the saved value in — so the seed alone
+    // left the app dark on every start. This is the half that reacts.
+    changed dark-theme => { Theme.dark = root.dark-theme; }
+
+    // ── Onboarding ──────────────────────────────────────────────────────────
+    in-out property <bool> onboarding-open: false;
+    in-out property <int> onboarding-step: 0;
+    in-out property <int> onboarding-return-page: 1;
+    /// Seeded from `state.json`. True means "already briefed" and the sheet
+    /// never opens on its own again.
+    in-out property <bool> onboarding-seen: false;
+    callback onboarding-done();
+
+    changed onboarding-step => {
+        if (root.onboarding-open) {
+            root.active-page = root.onboarding-step == 3 ? 3 : 1;
+        }
+    }
+
     // Synergia credentials dialog
     in-out property <bool> show-synergia-dialog: false;
     callback submit-synergia-credentials(string, string);
@@ -221,9 +258,51 @@ export component MainWindow inherits Window {
     // which is exactly what is wanted here: a letter typed into the login form
     // stays in the form, while Ctrl+R is nobody's business but ours.
     shell := FocusScope {
-        init => { self.focus(); }
+        // The whole palette hangs off one global. Slint will not take a
+        // `Theme.dark: ...` binding here (it parses that as an error), so the
+        // seed is imperative and every switch site writes the global itself.
+        init => {
+            Theme.dark = root.dark-theme;
+            self.focus();
+        }
 
         key-pressed(event) => {
+            // The briefing owns the keyboard while it is up: arrows walk the
+            // steps, Enter is "dalej", Escape is "pomiń". It is handled here
+            // for the same reason the palette is — the sheet is drawn above
+            // the shell and cannot take focus by itself.
+            if (root.onboarding-open) {
+                if (event.text == "\u{1b}") {
+                    root.onboarding-open = false;
+                    root.onboarding-seen = true;
+                    root.active-page = root.onboarding-return-page;
+                    root.onboarding-done();
+                    shell.focus();
+                    return accept;
+                }
+                if (event.text == Key.LeftArrow) {
+                    root.onboarding-step = max(0, root.onboarding-step - 1);
+                    return accept;
+                }
+                if (event.text == Key.RightArrow) {
+                    root.onboarding-step = min(4, root.onboarding-step + 1);
+                    return accept;
+                }
+                if (event.text == "\n" || event.text == Key.Return) {
+                    if (root.onboarding-step >= 4) {
+                        root.onboarding-open = false;
+                        root.onboarding-seen = true;
+                        root.active-page = root.onboarding-return-page;
+                        root.onboarding-done();
+                        shell.focus();
+                    } else {
+                        root.onboarding-step = root.onboarding-step + 1;
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+
             // While the palette is up it owns the keyboard. It is handled here
             // rather than inside the palette because Slint will not move the
             // focus into a panel it has not drawn yet, and a palette that
@@ -293,6 +372,14 @@ export component MainWindow inherits Window {
                         root.palette-search("");
                         root.palette-open = true;
                     }
+                    return accept;
+                }
+                // Ctrl+Shift+L: light on, light off. The one shortcut that has
+                // to work before you know where anything is.
+                if (event.modifiers.shift && (event.text == "l" || event.text == "L")) {
+                    root.dark-theme = !root.dark-theme;
+                    Theme.dark = root.dark-theme;
+                    root.persist-theme(root.dark-theme);
                     return accept;
                 }
                 // Ctrl+1..9 follows the sidebar top to bottom, not the page
@@ -522,6 +609,18 @@ export component MainWindow inherits Window {
                 }
 
                 if active-page == 9 : SettingsView {
+                    dark: root.dark-theme;
+                    theme-changed(d) => {
+                        root.dark-theme = d;
+                        Theme.dark = d;
+                        root.persist-theme(d);
+                    }
+                    show-onboarding => {
+                        root.onboarding-return-page = root.active-page;
+                        root.onboarding-step = 0;
+                        root.onboarding-open = true;
+                        root.active-page = 1;
+                    }
                     jd-enabled: jd-enabled;
                     jd-city: jd-city;
                     jd-start-name: jd-start-name;
@@ -674,6 +773,36 @@ export component MainWindow inherits Window {
                 }
             }
         }
+
+        // Above everything, the briefing. Last child so it draws over the
+        // palette — it is the only thing on screen the first time the app runs,
+        // and it must not be possible to open Ctrl+K behind it.
+        onboarding := Onboarding {
+            open: root.onboarding-open;
+            step <=> root.onboarding-step;
+            dark: root.dark-theme;
+            first-name: root.user-first-name;
+            autostart: root.autostart;
+            start-minimized: root.start-minimized;
+
+            theme-changed(d) => {
+                root.dark-theme = d;
+                Theme.dark = d;
+                root.persist-theme(d);
+            }
+            prefs-changed(a, m) => {
+                root.autostart = a;
+                root.start-minimized = m;
+                root.apply-prefs(a, m);
+            }
+            dismiss => {
+                root.onboarding-open = false;
+                root.onboarding-seen = true;
+                root.active-page = root.onboarding-return-page;
+                root.onboarding-done();
+                shell.focus();
+            }
+        }
     }
 
 }
@@ -703,14 +832,15 @@ component FlyoutButton inherits Rectangle {
         Icon {
             icon: root.icon;
             size: 13px;
-            tint: root.primary ? #ffffff : Theme.text-2;
+            height: root.height;
+            tint: root.primary ? Theme.on-accent : Theme.text-2;
             weight: 1.75;
         }
-        SelectableText {
+        Text {
             text: root.label;
             font-size: Theme.text-small;
             font-weight: 600;
-            color: root.primary ? #ffffff : Theme.text;
+            color: root.primary ? Theme.on-accent : Theme.text;
             vertical-alignment: center;
         }
     }
@@ -729,6 +859,12 @@ export component TrayPopup inherits Window {
 
     width: 348px;
     height: 202px;
+
+    // Per-window global, same as the toast: seed it or the flyout keeps the
+    // dark palette after the main window has gone light.
+    in property <bool> dark: true;
+    init => { Theme.dark = root.dark; }
+    changed dark => { Theme.dark = root.dark; }
 
     in property <string> departure: "";
     in property <string> countdown: "";
@@ -754,19 +890,20 @@ export component TrayPopup inherits Window {
             // ── Header ──────────────────────────────────────────────────────
             HorizontalLayout {
                 spacing: Theme.space-2;
-                height: 18px;
+                height: 20px;
 
                 Rectangle {
                     width: 18px;
                     height: 18px;
+                    y: (parent.height - self.height) / 2;
                     border-radius: 5px;
-                    background: @linear-gradient(145deg, #3d9bff 0%, #0a84ff 55%, #0066d6 100%);
+                    background: Theme.accent-gradient;
 
-                    SelectableText {
+                    Text {
                         text: "L";
                         font-size: 10px;
                         font-weight: 700;
-                        color: #ffffff;
+                        color: Theme.on-accent;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         width: parent.width;
@@ -774,7 +911,7 @@ export component TrayPopup inherits Window {
                     }
                 }
 
-                SelectableText {
+                Text {
                     text: "Librus";
                     font-size: Theme.text-body;
                     font-weight: 600;
@@ -785,18 +922,20 @@ export component TrayPopup inherits Window {
                 Rectangle { horizontal-stretch: 1; }
 
                 if root.unread > 0 : Rectangle {
-                    height: 18px;
+                    height: 20px;
                     width: badge-label.preferred-width + 14px;
-                    border-radius: 9px;
+                    border-radius: 10px;
                     background: Theme.accent;
 
-                    badge-label := SelectableText {
-                        x: 7px;
-                        y: (parent.height - self.height) / 2;
+                    badge-label := Text {
+                        width: parent.width;
+                        height: parent.height;
                         text: "\{root.unread} nowe";
                         font-size: 10px;
                         font-weight: 700;
-                        color: #ffffff;
+                        color: Theme.on-accent;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
                     }
                 }
             }
@@ -819,21 +958,22 @@ export component TrayPopup inherits Window {
                         Icon {
                             icon: IconSet.Bus;
                             size: 15px;
+                            height: 18px;
                             tint: Theme.accent-text;
                             weight: 1.9;
-                            y: 1px;
                         }
 
-                        SelectableText {
+                        Text {
                             text: root.departure == "" ? "Brak trasy" : "Wyjście " + root.departure;
                             font-size: Theme.text-body;
                             font-weight: 600;
                             color: Theme.text;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
+                            overflow: elide;
                         }
 
-                        if root.countdown != "" : SelectableText {
+                        if root.countdown != "" : Text {
                             text: root.countdown;
                             font-size: Theme.text-body;
                             font-weight: 700;
@@ -857,19 +997,21 @@ export component TrayPopup inherits Window {
             HorizontalLayout {
                 spacing: Theme.space-2;
                 padding-left: 2px;
-                height: 16px;
+                height: 18px;
 
-                SelectableText {
+                Text {
                     text: "Lekcja";
                     font-size: Theme.text-caption;
                     color: Theme.text-4;
                     width: 42px;
+                    vertical-alignment: center;
                 }
                 Text {
                     text: root.lesson == "" ? "—" : root.lesson;
                     font-size: Theme.text-caption;
                     color: Theme.text-2;
                     horizontal-stretch: 1;
+                    vertical-alignment: center;
                     overflow: elide;
                 }
             }
@@ -921,6 +1063,12 @@ export component ToastPopup inherits Window {
 
     width: 380px;
     height: 72px;
+
+    // Slint globals are per window, not per process: a toast created while the
+    // app is light would otherwise paint itself with the dark palette.
+    in property <bool> dark: true;
+    init => { Theme.dark = root.dark; }
+    changed dark => { Theme.dark = root.dark; }
 
     in property <string> heading: "";
     in property <string> body: "";

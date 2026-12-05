@@ -45,14 +45,17 @@ component AttendanceRow inherits Rectangle {
             width: 28px;
             height: 28px;
             border-radius: Theme.radius-xl;
-            background: root.attendance.color.with-alpha(0.18);
+            // Librus sends its own pastel per attendance type. Those read fine
+            // on a dark ground and disappear on paper, so light mode deepens the
+            // same hue instead of picking a different one.
+            background: (Theme.dark ? root.attendance.color : root.attendance.color.mix(black, 0.2)).with-alpha(0.18);
             border-width: 1px;
-            border-color: root.attendance.color.with-alpha(0.35);
+            border-color: (Theme.dark ? root.attendance.color : root.attendance.color.mix(black, 0.2)).with-alpha(0.35);
             y: (parent.height - self.height) / 2;
 
             SelectableText {
                 text: root.attendance.symbol;
-                color: root.attendance.color;
+                color: Theme.dark ? root.attendance.color : root.attendance.color.mix(black, 0.5);
                 font-size: Theme.text-caption;
                 font-weight: 600;
                 vertical-alignment: center;

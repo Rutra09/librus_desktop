@@ -35,13 +35,15 @@ component GradeChip inherits Rectangle {
     width: 26px;
     height: 26px;
     border-radius: Theme.radius-sm;
-    background: root.tone.with-alpha(0.15);
+    // The tone comes from the grade itself and is tuned for a dark ground.
+    // On paper the same hue needs deepening or the number floats.
+    background: (Theme.dark ? root.tone : root.tone.mix(black, 0.2)).with-alpha(0.15);
 
     SelectableText {
         text: root.value;
         font-size: Theme.text-small;
         font-weight: 600;
-        color: root.tone;
+        color: Theme.dark ? root.tone : root.tone.mix(black, 0.45);
         horizontal-alignment: center;
         vertical-alignment: center;
     }

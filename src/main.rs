@@ -153,6 +153,7 @@ async fn fetch_dashboard_data(client: LibrusClient, window_weak: slint::Weak<Mai
                 let last = me.me.user.as_ref().and_then(|u| u.last_name.as_deref()).unwrap_or("");
                 let name = format!("{} {}", first, last);
                 window.set_user_name(name.clone().into());
+                window.set_user_first_name(first.trim().into());
                 window.set_window_subtitle(name.into());
             }
             if let Ok(Some(lucky)) = lucky_res {
@@ -2281,19 +2282,6 @@ async fn main() -> Result<()> {
         }
     });
 
-    // Started by the login hook: the window is realised, drawn once and then
-    // put away. Slint shows the root window as part of entering the event
-    // loop, so this cannot happen before it starts — the icon in the tray is
-    // the only thing the user should see.
-    if tray_ready && autostart::launched_minimized() {
-        let mw_start = main_window.as_weak();
-        slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
-            if let Some(window) = mw_start.upgrade() {
-                let _ = window.hide();
-            }
-        });
-    }
-
     // Alt+F4 / the shell's close button go through the same decision.
     if tray_ready {
         main_window
@@ -2452,6 +2440,7 @@ async fn main() -> Result<()> {
                  if let Some(window) = main_window_weak.upgrade() {
                      window.set_active_page(0);
                      window.set_user_name("...".into());
+                     window.set_user_first_name("".into());
                      window.set_lucky_number("-".into());
                      window.set_offline_note("".into());
                      window.set_timetable_grid_rows(std::rc::Rc::new(slint::VecModel::from(vec![] as Vec<UIGridRow>)).into());
@@ -3063,8 +3052,37 @@ async fn main() -> Result<()> {
     });
 
 
+    // ── Theme and first-run ─────────────────────────────────────────────────
+    // The window property is the source of truth for the UI, and `Theme.dark`
+    // is pushed here at startup. Every later switch comes from Slint, which
+    // writes both the global and this callback in the same breath.
+    let start_dark = store::theme_dark().unwrap_or(true);
+    main_window.set_dark_theme(start_dark);
+    main_window.set_onboarding_seen(store::onboarding_done());
+    tray::set_dark(start_dark);
+    toast::set_dark(start_dark);
+
+    main_window.on_persist_theme(move |dark| {
+        store::set_theme_dark(dark);
+        // The toast and the flyout are separate Slint windows, and a global is
+        // per window — they do not inherit the main window's palette.
+        tray::set_dark(dark);
+        toast::set_dark(dark);
+    });
+    main_window.on_onboarding_done(|| store::set_onboarding_done());
+
     perf::mark("entering event loop");
-    main_window.run()?;
+    if tray_ready {
+        if !autostart::launched_minimized() {
+            main_window.show()?;
+        }
+        // Keep the process alive while hidden in the tray — `main_window.run()`
+        // uses `run_event_loop()`, which exits as soon as the last visible
+        // window is hidden (including right after `--minimized` startup).
+        slint::run_event_loop_until_quit()?;
+    } else {
+        main_window.run()?;
+    }
     Ok(())
 }
 

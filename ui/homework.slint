@@ -25,7 +25,7 @@ component Checkbox inherits Rectangle {
     border-radius: 6px;
     background: root.checked ? Theme.accent : transparent;
     border-width: 1.5px;
-    border-color: root.checked ? Theme.accent : (ta.has-hover ? Theme.text-3 : #ffffff33);
+    border-color: root.checked ? Theme.accent : (ta.has-hover ? Theme.text-3 : Theme.fill-strong);
     animate background { duration: Theme.motion-fast; }
     animate border-color { duration: Theme.motion-fast; }
 

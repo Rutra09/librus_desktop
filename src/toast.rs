@@ -60,6 +60,7 @@ enum Phase {
 
 struct State {
     popup: Option<Rc<ToastPopup>>,
+    dark: bool,
     phase: Phase,
     hovered: bool,
     /// Final resting position, physical pixels.
@@ -73,6 +74,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             popup: None,
+            dark: true,
             phase: Phase::Hidden,
             hovered: false,
             target: (0, 0),
@@ -128,7 +130,10 @@ fn ensure_popup(state: &mut State) -> Option<Rc<ToastPopup>> {
     }
 
     let popup = match ToastPopup::new() {
-        Ok(p) => p,
+        Ok(p) => {
+            p.set_dark(state.dark);
+            p
+        }
         Err(e) => {
             log::warn!("toast: could not create the window: {e}");
             return None;
@@ -299,6 +304,18 @@ pub fn dismiss() {
 ///
 /// Purely an optimisation: `show` creates the window itself if this was never
 /// called, which is why the callbacks are wired at creation and not here.
+/// The toast window carries its own copy of the palette; keep it in step.
+pub fn set_dark(dark: bool) {
+    STATE.with(|slot| {
+        if let Ok(mut state) = slot.try_borrow_mut() {
+            state.dark = dark;
+            if let Some(popup) = &state.popup {
+                popup.set_dark(dark);
+            }
+        }
+    });
+}
+
 pub fn install() {
     STATE.with(|slot| {
         if let Ok(mut state) = slot.try_borrow_mut() {

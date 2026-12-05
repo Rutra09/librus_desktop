@@ -8,9 +8,21 @@
 //  Deviations are deliberate and marked NOTE.
 //
 //  Note on hex: Slint reads 8-digit colors as #AARRGGBB (alpha FIRST).
+//
+//  ── Two themes ──────────────────────────────────────────────────────────────
+//  The light palette is not the dark one inverted. Ink on paper has different
+//  physics: the accent has to darken to stay legible, the hairlines have to
+//  switch polarity, and the "elevation" that dark mode gets from a lighter
+//  surface has to come from a white surface sitting on a grey page. Every
+//  colour below is therefore a pair, chosen per theme, not a formula.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export global Theme {
+    // Switched from Rust (`ui.global::<Theme>().set_dark(...)`) and from
+    // Ustawienia. Everything below is a binding on it, so one write repaints
+    // the whole app.
+    in-out property <bool> dark: true;
+
     // ── Typography ───────────────────────────────────────────────────────────
     // Contract: Segoe UI Variable Text ≤ 15 DIP, Display ≥ 20 DIP.
     // Slint has no global font-family hook (Window/Rectangle don't carry font
@@ -47,50 +59,83 @@ export global Theme {
     out property <length> radius-2xl: 12px;    // popovers and modals (contract: 12)
 
     // ── Surfaces ─────────────────────────────────────────────────────────────
-    // Contract glass fill is rgba(30,30,32,0.70) over a blurred backdrop.
-    // Slint cannot blur what is behind the window, so the fill is composited
-    // on the dark desktop and shipped opaque: 30,30,32.
-    out property <color> bg: #1e1e20;           // window
-    out property <color> chrome: #1a1a1c;       // sidebar, recessed one step
-    out property <color> surface: #26262a;      // cards, grouped sections
-    out property <color> surface-hover: #2c2c31;
-    out property <color> surface-active: #35353a;
-    out property <color> popover: #2a2a2e;
+    // Dark: glass fill rgba(30,30,32,0.70) composited opaque.
+    // Light: paper. `chrome` recesses *away* from the page instead of toward it,
+    // which is why it is darker than `bg` here and lighter there.
+    out property <color> bg: dark ? #1e1e20 : #f3f3f6;
+    out property <color> chrome: dark ? #1a1a1c : #eaeaef;
+    out property <color> surface: dark ? #26262a : #ffffff;
+    out property <color> surface-hover: dark ? #2c2c31 : #f7f7fa;
+    out property <color> surface-active: dark ? #35353a : #ededf2;
+    out property <color> popover: dark ? #2a2a2e : #ffffff;
 
     // Glass reads as a pane, not a flat fill: a shallow vertical falloff, the
     // way Glint's blurred backdrop lightens toward the top edge.
-    out property <brush> bg-gradient: @linear-gradient(180deg, #232327 0%, #1b1b1d 100%);
-    out property <brush> chrome-gradient: @linear-gradient(180deg, #1c1c1f 0%, #17171a 100%);
+    out property <brush> bg-gradient: dark
+        ? @linear-gradient(180deg, #232327 0%, #1b1b1d 100%)
+        : @linear-gradient(180deg, #fafafc 0%, #eeeef3 100%);
+    out property <brush> chrome-gradient: dark
+        ? @linear-gradient(180deg, #1c1c1f 0%, #17171a 100%)
+        : @linear-gradient(180deg, #f0f0f4 0%, #e6e6ec 100%);
 
     // ── Text ─────────────────────────────────────────────────────────────────
-    // Contract: 0.92 / 0.60 / 0.35 white.
-    out property <color> text: #ebebeb;         // 0.92 white
-    out property <color> text-2: #99999d;       // 0.60 white — secondary
-    out property <color> text-3: #7c7c80;       // ~0.40 — tertiary (NOTE: 0.35 → 0.40 for 3:1)
-    out property <color> text-4: #5a5a5e;       // ~0.22 — disabled / decorative only
+    // Dark: 0.92 / 0.60 / 0.40 / 0.22 white. Light: 0.91 / 0.66 / 0.55 / 0.38
+    // black — the same three tiers read from the other end of the ramp.
+    out property <color> text: dark ? #ebebeb : #17171b;
+    out property <color> text-2: dark ? #99999d : #55555e;
+    out property <color> text-3: dark ? #7c7c80 : #6b6b75;
+    out property <color> text-4: dark ? #5a5a5e : #9a9aa4;
 
     // ── Lines ────────────────────────────────────────────────────────────────
-    out property <color> hairline: #ffffff14;       // 8% — dividers inside a surface
-    out property <color> hairline-soft: #ffffff0a;  // 4% — whisper dividers
-    out property <color> hairline-strong: #ffffff24;// 14% — glass edges (window, cards, modals)
+    // Polarity flips: white at low alpha over dark, black at low alpha over
+    // paper. Same weights, opposite ink.
+    out property <color> hairline: dark ? #ffffff14 : #00000012;
+    out property <color> hairline-soft: dark ? #ffffff0a : #00000008;
+    out property <color> hairline-strong: dark ? #ffffff24 : #0000001f;
 
     // ── Accent ───────────────────────────────────────────────────────────────
-    out property <color> accent: #0a84ff;
-    out property <color> accent-text: #4fa8ff;   // brighter, for text on dark
-    out property <color> accent-soft: #0a84ff24; // 14% tint
-    out property <color> accent-softer: #0a84ff14;
+    // #0a84ff is tuned for a dark ground; on white it reads thin and fails
+    // contrast at body size, so light mode drops to #0066e0 for text and keeps
+    // a deeper fill for buttons.
+    out property <color> accent: dark ? #0a84ff : #0a6cf0;
+    out property <color> accent-text: dark ? #4fa8ff : #0060d0;
+    out property <color> accent-soft: dark ? #0a84ff24 : #0a6cf01c;
+    out property <color> accent-softer: dark ? #0a84ff14 : #0a6cf010;
     out property <color> on-accent: #ffffff;
+    // The app mark and the update dialog's tile. Three stops, so it is a brush
+    // and not a colour — inline in two files before this.
+    out property <brush> accent-gradient: dark
+        ? @linear-gradient(145deg, #3d9bff 0%, #0a84ff 55%, #0066d6 100%)
+        : @linear-gradient(145deg, #3d8bfd 0%, #0a6cf0 55%, #0050b8 100%);
 
     // ── Semantic ─────────────────────────────────────────────────────────────
-    out property <color> success: #30d158;
-    out property <color> warning: #ff9f0a;
-    out property <color> danger: #ff453a;
+    out property <color> success: dark ? #30d158 : #12893c;
+    out property <color> warning: dark ? #ff9f0a : #9a5b00;
+    out property <color> danger: dark ? #ff453a : #cc1720;
+    // Timetable events and palette hits — the fourth hue, not a status.
+    out property <color> info: dark ? #bf5af2 : #8b30c4;
 
     // ── Control tints ────────────────────────────────────────────────────────
     // Contract: hover 0.08, pressed 0.14, selected 0.20.
-    out property <color> hover: #ffffff14;    // 8%
-    out property <color> pressed: #ffffff24;  // 14%
-    out property <color> selected: #ffffff33; // 20%
+    out property <color> hover: dark ? #ffffff14 : #0000000d;
+    out property <color> pressed: dark ? #ffffff24 : #0000001a;
+    out property <color> selected: dark ? #ffffff33 : #00000026;
+
+    // ── Fills ────────────────────────────────────────────────────────────────
+    // Recessed wells (input backgrounds, checkbox tracks, inert chips). These
+    // used to be `#ffffff12` written inline in six files, which is why light
+    // mode had white-on-white inputs for exactly one build.
+    out property <color> fill-subtle: dark ? #ffffff0a : #00000006;
+    out property <color> fill: dark ? #ffffff12 : #0000000d;
+    out property <color> fill-strong: dark ? #ffffff29 : #0000001f;
+
+    // ── Overlays ─────────────────────────────────────────────────────────────
+    // A 40% black scrim over a white page is heavier than the same scrim over a
+    // dark one, so light mode carries less of it.
+    out property <color> overlay: dark ? #00000066 : #0a0a0f40;
+    out property <color> scrim: dark ? #00000099 : #0a0a0f59;
+    out property <color> shadow: dark ? #00000099 : #0a0a0f33;
+    out property <color> shadow-soft: dark ? #00000055 : #0a0a0f1f;
 
     // ── Motion ───────────────────────────────────────────────────────────────
     // Contract: fades 140 ms cubic-bezier(0.2, 0, 0, 1); springs elsewhere;

@@ -64,7 +64,7 @@ component GridCell inherits Rectangle {
     // The width is owned by the grid (col-width), so the content must not vote.
     min-width: 0px;
     background: !cell.has-lesson
-        ? (is-today ? #ffffff08 : transparent)
+        ? (is-today ? Theme.fill-subtle : transparent)
         : root.cancelled
         ? Theme.danger.with-alpha(0.08)
         : root.changed

@@ -38,9 +38,11 @@ component GradeBadge inherits Rectangle {
     width: max(30px, txt.preferred-width + 18px);
     height: 30px;
     border-radius: Theme.radius-sm;
-    background: root.grade.color.with-alpha(ta.has-hover ? 0.28 : 0.15);
+    background: (Theme.dark ? root.grade.color : root.grade.color.mix(black, 0.18))
+        .with-alpha(ta.has-hover ? 0.28 : 0.15);
     border-width: 1px;
-    border-color: root.grade.color.with-alpha(ta.has-hover ? 0.45 : 0.25);
+    border-color: (Theme.dark ? root.grade.color : root.grade.color.mix(black, 0.18))
+        .with-alpha(ta.has-hover ? 0.45 : 0.25);
 
     animate background { duration: Theme.motion-fast; easing: Theme.ease-standard; }
     animate border-color { duration: Theme.motion-fast; easing: Theme.ease-standard; }
@@ -52,7 +54,7 @@ component GradeBadge inherits Rectangle {
         text: root.grade.value;
         font-size: Theme.text-small;
         font-weight: 600;
-        color: root.grade.color;
+        color: Theme.dark ? root.grade.color : root.grade.color.mix(black, 0.42);
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -197,15 +199,15 @@ component GradeDetailModal inherits Rectangle {
                 width: 68px;
                 height: 68px;
                 border-radius: Theme.radius-lg;
-                background: root.grade.color.with-alpha(0.15);
+                background: (Theme.dark ? root.grade.color : root.grade.color.mix(black, 0.18)).with-alpha(0.15);
                 border-width: 1px;
-                border-color: root.grade.color.with-alpha(0.3);
+                border-color: (Theme.dark ? root.grade.color : root.grade.color.mix(black, 0.18)).with-alpha(0.3);
 
                 SelectableText {
                     text: root.grade.value;
                     font-size: Theme.text-large;
                     font-weight: 600;
-                    color: root.grade.color;
+                    color: Theme.dark ? root.grade.color : root.grade.color.mix(black, 0.42);
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -231,7 +233,7 @@ component GradeDetailModal inherits Rectangle {
         }
 
         if root.grade.comment != "" : Rectangle {
-            background: #ffffff0a;
+            background: Theme.fill-subtle;
             border-radius: Theme.radius;
 
             VerticalLayout {
@@ -329,7 +331,7 @@ component SimulateModal inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 34px;
                     border-radius: Theme.radius-sm;
-                    background: root.base == g ? Theme.accent : ta.has-hover ? Theme.hover : #ffffff0a;
+                    background: root.base == g ? Theme.accent : ta.has-hover ? Theme.hover : Theme.fill-subtle;
                     border-width: 1px;
                     border-color: root.base == g ? Theme.accent : Theme.hairline;
                     animate background { duration: Theme.motion-fast; }
@@ -358,7 +360,7 @@ component SimulateModal inherits Rectangle {
                     width: 40px;
                     height: 26px;
                     border-radius: Theme.radius-sm;
-                    background: (m == "+" ? root.mod == 1 : root.mod == 2) ? Theme.accent-soft : ta2.has-hover ? Theme.hover : #ffffff0a;
+                    background: (m == "+" ? root.mod == 1 : root.mod == 2) ? Theme.accent-soft : ta2.has-hover ? Theme.hover : Theme.fill-subtle;
                     border-width: 1px;
                     border-color: (m == "+" ? root.mod == 1 : root.mod == 2) ? Theme.accent.with-alpha(0.5) : Theme.hairline;
 
@@ -452,7 +454,7 @@ export component GradesView inherits Rectangle {
     in property <string> summary-count: "";
     in property <string> needed-value: "—";
     in property <string> needed-note: "";
-    in property <color> needed-tone: #4fa8ff;
+    in property <color> needed-tone: Theme.accent-text;
     in-out property <int> target-index: 1;
     callback summary-request(int, int);
     callback export-csv();

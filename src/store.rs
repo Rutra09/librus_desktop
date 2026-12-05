@@ -32,6 +32,12 @@ pub struct LocalState {
     seen_messages: BTreeSet<i64>,
     #[serde(default)]
     done_homework: BTreeSet<i64>,
+    /// `None` means the user has never chosen, so the platform default applies.
+    /// `Some(false)` is a deliberate choice of light and must survive restarts.
+    #[serde(default)]
+    theme_dark: Option<bool>,
+    #[serde(default)]
+    onboarding_done: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -165,4 +171,32 @@ pub fn done_homework() -> BTreeSet<i64> {
         .lock()
         .map(|g| g.done_homework.clone())
         .unwrap_or_default()
+}
+
+/// `None` until the user picks a side; the caller decides what to do with that.
+pub fn theme_dark() -> Option<bool> {
+    state().lock().ok().and_then(|g| g.theme_dark)
+}
+
+pub fn set_theme_dark(dark: bool) {
+    let Ok(mut guard) = state().lock() else { return };
+    guard.theme_dark = Some(dark);
+    let snapshot = guard.clone();
+    drop(guard);
+    persist(&snapshot);
+}
+
+pub fn onboarding_done() -> bool {
+    state().lock().map(|g| g.onboarding_done).unwrap_or(false)
+}
+
+pub fn set_onboarding_done() {
+    let Ok(mut guard) = state().lock() else { return };
+    if guard.onboarding_done {
+        return;
+    }
+    guard.onboarding_done = true;
+    let snapshot = guard.clone();
+    drop(guard);
+    persist(&snapshot);
 }

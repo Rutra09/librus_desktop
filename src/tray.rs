@@ -126,6 +126,7 @@ impl Tray {
         use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 
         let popup = TrayPopup::new().ok()?;
+        popup.set_dark(dark_now());
         if let Some(raw) = platform::hwnd_of(popup.window()) {
             platform::apply_round_corners(raw);
         }
@@ -205,6 +206,7 @@ impl Tray {
                 if let Some(main) = main_weak.upgrade() {
                     let _ = main.show();
                     main.window().set_minimized(false);
+                    librus_front::platform::install_when_ready(main.as_weak());
                     main.window().request_redraw();
                 }
             });
@@ -294,6 +296,7 @@ impl Tray {
                                     if let Some(main) = main_weak.upgrade() {
                                         let _ = main.show();
                                         main.window().set_minimized(false);
+                                        librus_front::platform::install_when_ready(main.as_weak());
                                     }
                                 });
                             }
@@ -320,6 +323,7 @@ impl Tray {
                                     if let Some(main) = main_weak.upgrade() {
                                         let _ = main.show();
                                         main.window().set_minimized(false);
+                                        librus_front::platform::install_when_ready(main.as_weak());
                                     }
                                 });
                             }
@@ -392,6 +396,25 @@ thread_local! {
     /// The live tray. Kept on the UI thread because the Win32 handle inside it
     /// is thread-affine; `refresh_now` is the only way other tasks touch it.
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+}
+
+/// Theme for windows that are not the main one. Slint globals live per window,
+/// so the flyout and the toast each need to be told.
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn dark_now() -> bool {
+    DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+    let _ = slint::invoke_from_event_loop(move || {
+        TRAY.with(|slot| {
+            if let Some(tray) = slot.borrow().as_ref() {
+                tray.popup.set_dark(dark);
+            }
+        });
+    });
 }
 
 /// Create the tray and keep it alive for the rest of the process.
